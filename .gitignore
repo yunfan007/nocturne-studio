@@ -1,0 +1,21 @@
+# 构建产物
+**/target/
+**/.release/
+**/build/
+*.pdb
+*.obj
+*.pnbo
+*.pnbx
+*.pnbg
+*.asm
+*.lib
+*.exp
+
+# 编辑器与系统杂物
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
+
+# 发布物单独放 artifacts/，不要在源码树里再生成一份
+source/artifacts/
