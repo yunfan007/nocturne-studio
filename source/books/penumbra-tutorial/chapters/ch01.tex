@@ -1,0 +1,220 @@
+\chapter{从零到第一个程序}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 装好工具链，并用一条命令跑起第一个 Penumbra 程序；
+  \item 看懂每个 \pn{.pnb} 文件都必须遵守的骨架；
+  \item 知道 \pn{pnb run} 与 \pn{pnb check} 各自在做什么；
+  \item 认识这本书里最常见的三类错误，并能自己改掉。
+\end{itemize}
+\end{objectives}
+
+\section{一门“管资源”的语言}
+
+大多数语言教你三件事：怎么存数据、怎么算、怎么输出。Penumbra 还要多教一件：\textbf{资源归谁管，什么时候释放}。
+
+这件事在 C 里靠人记，在 C\# 和 Java 里靠垃圾回收器猜，在 Rust 里靠所有权标注。Penumbra 选了第四条路：让编译器先证明“这块资源只有一个主人”，证明不了的再交给运行期回收。写代码的人只需要在两处配合它：该移交时写 \pn{move}，该声明归属时写一个方括号标注。剩下的由工具链处理。
+
+于是这门语言有三个别的语言不常见的特点，本书会反复回到它们：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.25em]
+  \item \textbf{类型是写死的，不会悄悄变宽。} \pn{int32} 不会自动变成 \pn{int}，要转就写 \pn{as}。
+  \item \textbf{资源是线性的。} 句柄、引用计数对象不能复制，只能移交；离开作用域自动释放。
+  \item \textbf{异步是单线程的。} 任务只在 \pn{await} 处让出，执行顺序确定，不需要锁。
+\end{enumerate}
+
+这三条会在你写第一个“像样”的程序时同时出现。所以本书不把它们留到最后，而是从第 9 章开始逐个拆开讲。
+
+\section{安装与第一条命令}
+
+Penumbra 随 Antumbra Studio 一起安装，编译器本体是一个独立的可执行文件 \pn{pnb.exe}。安装完成后打开 PowerShell，输入：
+
+\begin{code}
+pnb --help
+\end{code}
+
+看到的应该是一份子命令清单，开头是 \pn{pnb new console|lib|gui|sln|slngui}，结尾是 \pn{pnb explain}。只要这一条能出来，后面的内容就都能跟着做。
+
+\begin{tip}[不想装 IDE 也行]
+本书所有程序都只需要 \pn{pnb.exe}：一个文本编辑器加一个终端足够。IDE 提供的是补全、跳转、可视设计器和调试器，第 13 章再介绍。
+\end{tip}
+
+\section{程序 1-1：你好，Penumbra}
+
+新建一个文件 \pn{hello.pnb}，把下面这段一字不差地抄进去。注意引号、反引号、分号都要用英文半角。
+
+\begin{program}{1-1}
+namespace hello;
+
+using System.Console as con;
+
+fn Main() -> Result<(), WinError> {
+    let name: WStr = w"Penumbra";
+    con.WriteLine(`你好，${name}！`);
+    return Ok(());
+}
+\end{program}
+
+保存，然后在同一个目录里执行：
+
+\begin{code}
+pnb run hello.pnb
+\end{code}
+
+屏幕上会出现两行：
+
+\begin{code}
+你好，Penumbra！
+结果 Ok(())
+\end{code}
+
+第一行是你的程序打印的，第二行是运行器补的：它把 \pn{Main} 的返回值原样报告出来。\pn{Ok(())} 读作“成功，且没有附带数据”。
+
+\section{逐行读一遍}
+
+\begin{longtable}{@{}p{6.3cm}p{9.2cm}@{}}
+\toprule
+这一行 & 它在做什么 \\
+\midrule
+\pn{namespace hello;} & 给这个文件起一个“姓”。它必须是文件里的第一条语句，且只能出现一次。 \\
+\pn{using System.Console as con;} & 把控制台模块引进来，并起一个短名 \pn{con}。之后写 \pn{con.WriteLine} 就行。 \\
+\pn{fn Main() -> Result<(), WinError> \{} & 定义一个叫 \pn{Main} 的函数。箭头后面是它的返回类型：成功时没有值，失败时带一个 \pn{WinError}。 \\
+\pn{let name: WStr = w"Penumbra";} & 定义一个宽字符串变量。\pn{let} 要求写出类型，\pn{w"…"} 表示这是 \pn{WStr} 而不是普通 \pn{String}。 \\
+\pn{con.WriteLine(反引号模板串);} & 打印。反引号包起来的是模板串，\pn{\$\{…\}} 的位置会被替换成变量的值。 \\
+\pn{return Ok(());} & 正常结束，向调用者报告成功。 \\
+\bottomrule
+\end{longtable}
+
+这里有两个第一次见会愣一下的细节。
+
+\textbf{第一，为什么是 \pn{WStr} 而不是 \pn{String}？} 因为 \pn{con.WriteLine} 最终要把文字交给 Windows 的宽字符接口。Penumbra 把字符串分成两种：\pn{String} 是 UTF-8 的普通文本，\pn{WStr} 是 UTF-16 的宽文本。给系统 API 和日志用 \pn{WStr}，自己算着玩用 \pn{String}。第 3 章会把两者的边界讲透。
+
+\textbf{第二，为什么 \pn{let} 一定要写类型？} 因为这门语言把“我明确知道它是什么类型”和“让编译器替我猜”当成两件事。要猜就写 \pn{var}：
+
+\begin{code}
+var name = w"Penumbra";     // 编译器推出 WStr，IDE 会给一条 ST-W010 提示
+let name2: WStr = w"Penumbra";  // 推荐：类型写在明面上
+\end{code}
+
+\begin{warn}[两种声明不要混着理解]
+\pn{let x = 1;} 是错的：\pn{let} 必须带类型。\pn{var x: int32 = 1;} 也是错的：\pn{var} 不许带标注。规则只有一句——\textbf{let 写类型，var 靠推导}。
+\end{warn}
+
+\section{一个文件的最小骨架}
+
+把程序 1-1 里的具体内容抽掉，剩下的就是每个 \pn{.pnb} 文件的样子：
+
+\begin{code}
+namespace 你的.命名空间;          // (1) 第一条语句
+
+using 某个.模块 as 短名;          // (2) 需要什么引什么
+
+struct 类型名 { … }               // (3) 类型、常量、函数
+fn 辅助函数(…) -> … { … }
+fn Main() -> Result<(), WinError> { … }
+\end{code}
+
+四条硬规矩，违反了编译器立刻拦：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item \pn{namespace} 必须在最前面。写 \pn{module a.b;} 会得到“\pn{module} 已废弃”。
+  \item 导入只能用 \pn{using}。写 \pn{import} 会得到“\pn{import} 已废弃”。
+  \item 入口函数建议写 \pn{Main}。编译器找入口时不区分大小写，\pn{main}、\pn{MAIN} 都认，但写错名字时它会退而求其次找“第一个函数”，于是程序能跑、跑的不是你想的那个。
+  \item 每条语句以分号结束，每个分支用花括号包住。\pn{if (f) DoIt();} 这种省花括号的写法在这里不成立。
+\end{enumerate}
+
+注释和 C\# 一样：\pn{//} 到行尾，\pn{/* … */} 跨行。
+
+\section{先让编译器看一遍}
+
+写代码时更常用的命令是 \pn{check}：
+
+\begin{code}
+pnb check hello.pnb
+\end{code}
+
+它只做词法、语法、类型和链接期检查，不运行。检查通过时什么也不打印；有问题时每条都带位置和诊断码，例如：
+
+\begin{code}
+hello.pnb:6: error[PN-L001]: 词法错误：美元插值已取消；
+请改用反引号模板串
+\end{code}
+
+这条错误值得单独说：很多旧资料里写 \pn{\$"你好，\{name\}！"}，那是更早的写法，现在已经被移除。模板串只有一种：反引号加 \pn{\$\{…\}}。
+
+\begin{pitfall}[三个高频错误]
+\textbf{用了中文标点。} 中文引号“ ”、全角分号；、全角括号（）都会让词法分析器停住。错误信息通常指向一个看起来完全正常的行，其实就是标点不对。
+
+\textbf{忘了 \pn{w} 前缀。} \pn{con.WriteLine("hi");} 会报“类型是 String，期望 WStr”。
+
+\textbf{从别的语言搬来了 \pn{auto}。} \pn{auto} 已经取消，写 \pn{var} 或 \pn{let}。
+\end{pitfall}
+
+\section{把程序拆成函数}
+
+最后给一个稍微长一点的程序，让你先感受一下“函数长什么样”。它把摄氏度换成华氏度，并打印一张小表。
+
+\begin{program}{1-2}
+namespace hello.table;
+
+using System.Console as con;
+
+fn ToFahrenheit(c: int32) -> int32 {
+    c * 9 / 5 + 32
+}
+
+fn Main() -> Result<(), WinError> {
+    for c in 0..=100 step 20 {
+        let f: int32 = ToFahrenheit(c);
+        con.WriteLine(`${c} 摄氏度 = ${f} 华氏度`);
+    }
+    return Ok(());
+}
+\end{program}
+
+运行结果：
+
+\begin{code}
+0 摄氏度 = 32 华氏度
+20 摄氏度 = 68 华氏度
+40 摄氏度 = 104 华氏度
+60 摄氏度 = 140 华氏度
+80 摄氏度 = 176 华氏度
+100 摄氏度 = 212 华氏度
+\end{code}
+
+\pn{ToFahrenheit} 的函数体只有一行表达式，这一行的值就是返回值，不用写 \pn{return}。这就是“尾表达式”规则，第 5 章会详细讲它的边界。
+
+\begin{summary}
+\begin{itemize}
+  \item 每个文件以 \pn{namespace} 开头，用 \pn{using … as …} 引入模块。
+  \item 入口写 \pn{fn Main() -> Result<(), WinError>}，成功时 \pn{return Ok(());}。
+  \item \pn{let} 必须带类型，\pn{var} 靠推导，两者不能混用对方的写法。
+  \item 字符串分 \pn{String} 与 \pn{WStr}，日志和系统调用用后者；模板串是反引号加 \pn{\$\{…\}}。
+  \item \pn{pnb check} 只检查，\pn{pnb run} 编译并运行。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么错误类型是 \pn{WinError} 而不是随便一个类型？]
+因为这门语言的主要战场是 Windows。\pn{WinError} 里就一个 \pn{code} 字段，对应 Win32 的错误码；BCL 里所有可能失败的操作都返回 \pn{Result<T, WinError>}，于是“用 \pn{?} 一路往上抛”这条链条是统一的。你也可以定义自己的错误结构体，第 8 章会讲。
+
+\item[入口函数为什么能返回别的类型？]
+编译器只要求“能找到一个叫 Main 的函数”。返回 \pn{int32} 也能跑，运行器会把那个整数当结果打印。但写 \pn{Result} 才能用 \pn{?}，所以本书一律用 \pn{Result<(), WinError>}。
+
+\item[\pn{diag.trace} 和 \pn{Console.WriteLine} 有什么区别？]
+两者最终都落到同一行日志上。\pn{System.Console} 是包装层，收 \pn{WStr}，另有整数和布尔的重载；\pn{diag.trace} 是更底层的入口，它收的是字符串的地址，所以把变量交给它时要写 \pn{move}（第 9 章解释为什么）。本书统一用 \pn{con.WriteLine}，你就不会在还没学所有权时先被 \pn{move} 绊住。
+
+\item[程序跑完后面那行“结果 Ok(())”能去掉吗？]
+那是运行器的报告，不是你的程序输出。用 \pn{pnb build} 打包成 exe 之后就不会有这一行。
+\end{qa}
+
+\begin{projects}
+\item 把程序 1-1 的输出改成三行：第一行你的名字，第二行当前年份，第三行一句你喜欢的台词。要求用三个 \pn{let} 变量，不要直接把字写进模板串。
+\item 写一个程序，打印 1 到 10 的平方与立方，每行格式为 \pn{n 平方=… 立方=…}。提示：用 \pn{for i in 1..=10}。
+\item 故意把程序 1-1 改坏五处（漏分号、中文引号、去掉 \pn{w}、把 \pn{let} 改成 \pn{auto}、把 \pn{namespace} 挪到第二行），每次只改一处，记录编译器给出的诊断码。这张表以后会很有用。
+\end{projects}
+
+
+
+

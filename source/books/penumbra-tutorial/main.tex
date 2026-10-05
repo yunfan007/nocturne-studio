@@ -1,0 +1,273 @@
+% !TEX program = xelatex
+% 《Penumbra 程序设计：现代方法》
+% 编译：xelatex main.tex 连续两遍
+\documentclass[UTF8,11pt,a4paper,openany]{ctexbook}
+
+\usepackage[margin=2.30cm,top=2.45cm,bottom=2.45cm]{geometry}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+% ---------- 配色 ----------
+\definecolor{pnBlue}{HTML}{244A63}
+\definecolor{pnAccent}{HTML}{2F6F8F}
+\definecolor{pnCodeBg}{HTML}{F5F7F9}
+\definecolor{pnRule}{HTML}{B9CBD6}
+\definecolor{pnWarn}{HTML}{B4551F}
+\definecolor{pnTip}{HTML}{2C6E49}
+\definecolor{pnPit}{HTML}{8A2E3B}
+\definecolor{pnGrey}{HTML}{4A5560}
+
+% ---------- 标题版式 ----------
+\titleformat{\chapter}[hang]{\Huge\bfseries\color{pnBlue}}{\thechapter}{0.75em}{}
+\titlespacing*{\chapter}{0pt}{-14pt}{20pt}
+\titleformat{\section}[hang]{\Large\bfseries\color{pnAccent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}[hang]{\large\bfseries\color{pnBlue}}{\thesubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\color{pnGrey}Penumbra 程序设计：现代方法}
+\fancyhead[RO]{\small\color{pnGrey}\leftmark}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{pnRule}\leaders\hrule height \headrulewidth\hfill}}
+
+% ---------- 代码 ----------
+\lstdefinestyle{pn}{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{pnCodeBg},
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{pnRule},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  extendedchars=true,
+  tabsize=4,
+  xleftmargin=0.6em,
+  xrightmargin=0.6em,
+  aboveskip=0.7em,
+  belowskip=0.7em,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  commentstyle=\color{pnGrey},
+  morekeywords={namespace,using,as,fn,let,var,const,struct,enum,impl,self,if,else,unless,switch,case,default,while,until,do,loop,for,in,step,break,continue,return,true,false,async,await,within,cancel,try,catch,finally,guard,using,move,new,weak,deinit,List,Dictionary,Option,Result,Ok,Err,Some,None,Task,WStr,String,int32,int64,uint32,uint64,bool,float64,move},
+  keywordstyle=\color{pnAccent}\bfseries,
+  stringstyle=\color{pnPit},
+}
+\lstset{style=pn}
+
+% 带标题的程序范例（正文即代码）
+\newtcblisting{program}[1]{
+  listing style=pn, listing only, frame hidden,
+  enhanced, breakable,
+  colback=pnCodeBg, colframe=pnRule, boxrule=0.5pt,
+  left=5pt,right=5pt,top=4pt,bottom=4pt,
+  title={\bfseries\small 程序 #1},
+  coltitle=white, colbacktitle=pnAccent,
+  fonttitle=\bfseries,
+  attach boxed title to top left={xshift=8pt,yshift=-2.2mm},
+  boxed title style={size=small,colback=pnAccent,arc=1pt},
+  top=9pt
+}
+% 不带编号的代码片段
+\newtcblisting{code}{
+  listing style=pn, listing only, frame hidden,
+  colback=pnCodeBg, colframe=pnRule, boxrule=0.4pt,
+  left=4pt,right=4pt,top=3pt,bottom=3pt
+}
+
+% ---------- 提示框 ----------
+\newtcolorbox{tip}[1][提示]{
+  enhanced, breakable, colback=pnTip!4, colframe=pnTip!65,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=pnTip!75!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{warn}[1][警告]{
+  enhanced, breakable, colback=pnWarn!5, colframe=pnWarn!70,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=pnWarn!80!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{pitfall}[1][常见错误]{
+  enhanced, breakable, colback=pnPit!4, colframe=pnPit!65,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=pnPit!80!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{objectives}{
+  enhanced, colback=pnBlue!3, colframe=pnBlue!35,
+  boxrule=0.5pt, left=8pt,right=8pt,top=6pt,bottom=6pt,
+  title={\bfseries 本章目标}, coltitle=pnBlue, fonttitle=\bfseries\small,
+  attach title to upper={\par\vspace{2pt}}
+}
+
+% ---------- 常用宏 ----------
+\DeclareRobustCommand{\term}[2]{\textbf{#1}（#2）}
+\DeclareRobustCommand{\pn}[1]{\texttt{#1}}
+\newcommand{\ch}[1]{第~\ref{#1}~章}
+
+\newenvironment{qa}{%
+  \par\vspace{0.6em}\noindent{\large\bfseries\color{pnBlue}问与答}\par\vspace{0.3em}%
+  \begin{description}%
+}{\end{description}}
+
+\newenvironment{projects}{%
+  \par\vspace{0.8em}\noindent{\large\bfseries\color{pnBlue}编程项目}\par\vspace{0.2em}%
+  \begin{enumerate}[leftmargin=1.8em,itemsep=0.3em]%
+}{\end{enumerate}}
+
+\newenvironment{summary}{%
+  \par\vspace{0.8em}\noindent{\large\bfseries\color{pnBlue}本章小结}\par\vspace{0.2em}%
+}{}
+
+\let\cleardoublepage\clearpage
+
+\begin{document}
+
+% ================= 封面 =================
+\begin{titlepage}
+\centering
+\vspace*{1.6cm}
+{\color{pnBlue}\rule{\textwidth}{1.2pt}}\par
+\vspace{1.2cm}
+{\Huge\bfseries\color{pnBlue} Penumbra 程序设计\par}
+\vspace{0.4cm}
+{\Huge\bfseries\color{pnAccent} 现代方法\par}
+\vspace{0.8cm}
+{\large 用所有权、确定性回收与异步任务写 Windows 程序\par}
+\vspace{1.0cm}
+{\color{pnBlue}\rule{\textwidth}{0.6pt}}\par
+\vspace{1.6cm}
+{\large Dfrisc\par}
+\vspace{0.3cm}
+{\normalsize 第一版 \quad 对应工具链 v1.1.1 \quad 2026 年 12 月\par}
+\vfill
+{\small 书中全部程序均在 \pn{pnb} 编译器上实际编译并运行过；\\输出与错误信息为真实输出。\par}
+\vspace{0.8cm}
+\end{titlepage}
+
+\frontmatter
+\tableofcontents
+
+% ================= 前言 =================
+\chapter{写在前面}
+
+\section{这本书想解决什么问题}
+
+学一门新语言，最难的不是记住关键字，而是搞清“这门语言希望我怎样组织一个程序”。语法表能告诉你 \pn{let} 怎么写，却不会告诉你为什么这里该用结构体、那里该用枚举；能告诉你 \pn{?} 可以传播错误，却不会告诉你什么时候不该用它。
+
+这本书按“先跑起来、再拆开看、最后自己写”的顺序讲 Penumbra。每一章都从一个能编译、能运行的小程序开始，把它拆到每一行，再补上规则背后的原因，最后给出若干项目让你自己动手。它不追求把语言规范复述一遍，而是尽量把“第一次遇到时会卡住的地方”提前讲清楚。
+
+\section{读者与深度}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{3.1cm}p{11.4cm}@{}}
+\toprule
+项目 & 说明 \\
+\midrule
+目标读者 & 学过一门编程语言（C、C\#、Java、Python 均可），想系统掌握 Penumbra 的人；也适合把它当工具书查阅的工程师。 \\
+前置知识 & 变量、函数、循环、数组的基本概念；知道什么是编译、什么是运行时。不需要懂所有权、GC、ABI。 \\
+读完之后 & 能独立写出带文件读写、错误处理、异步任务与 Win32 调用的控制台程序与 WinForms 桌面程序；能看懂 \pn{pnb} 的诊断码并自行定位问题。 \\
+不覆盖的内容 & 编译器内部实现、VM 指令集、原生汇编后端的 ABI 细节（这些在《Antumbra Studio 技术手册》里）。 \\
+版本对应 & 工具链 v1.1.1。语言处于“零兼容”阶段：旧写法（\pn{module}、\pn{import}、\pn{auto}、\pn{match}、\pn{nullptr}）一律报错。 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{体例与编号}
+
+本书有三套编号，互不混用，读的时候可以直接按编号定位：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.25em]
+  \item \textbf{章节号}：章用阿拉伯数字，节写作“章.节”（如 5.3 表示第 5 章第 3 节），小节再往下用“章.节.小节”。交叉引用只写编号，不写“前一节”“上面说过”。
+  \item \textbf{程序编号}：每个完整程序都有编号，形如“程序 3-2”，表示第 3 章第 2 个程序；片段不给编号。
+  \item \textbf{诊断码}：编译器报错带码，形如 \pn{PN-S001}、\pn{XL-E006}。正文引用时只写码，含义见附录 A。
+\end{itemize}
+
+书中的方框各有固定含义：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.25em]
+  \item \textbf{提示}：省事的写法、可以少踩的坑。
+  \item \textbf{警告}：编译器不会拦、但运行结果会出乎意料的地方。
+  \item \textbf{常见错误}：初学者高频报错，含真实错误信息与改法。
+\end{itemize}
+
+\section{术语约定}
+
+同一个概念在中文里常有多种叫法。本书第一次出现时给出中英对照，之后只用中文，附录 C 有完整术语表。
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{2.9cm}p{3.9cm}p{7.9cm}@{}}
+\toprule
+中文 & 英文 & 本书中的含义 \\
+\midrule
+线性值 & linear value & 代表必须被释放的资源的类型：句柄、引用计数对象、固定缓冲。不能隐式复制。 \\
+移交 & move & 把线性值的所有权从一个变量交给另一个变量或函数，写作 \pn{move x}。 \\
+归属判定 & VERDICT & 编译期分析：证明独占、发现环、要求标注。 \\
+引用计数回收 & ARC-GC & 运行期回收：计数归零即释放；环由独立的环收集器处理。 \\
+调度器 & scheduler & 单线程、协作式的任务队列，只在 \pn{await} 处切换。 \\
+投影 & projection & 把外部 DLL 或运行时能力映射成 Penumbra 声明的中间层（\pn{.pnbi}）。 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{怎么用这本书}
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.3em]
+  \item 第 1 章到第 4 章是地基，建议按顺序读，并且把每个程序亲手敲一遍。
+  \item 第 5 章到第 8 章是“写得出程序”的最小集合：函数、结构体、集合、错误处理。
+  \item 第 9 章到第 12 章是这门语言真正的特色：所有权、泛型、异步、外部调用。可以按需跳读，但第 9 章建议完整读。
+  \item 第 13 章讲工程与工具链，第 14 章是一个完整的桌面项目，把前面所有东西串起来。
+\end{enumerate}
+
+\begin{tip}[关于“抄代码”]
+抄代码不丢人，抄错才丢人。本书的程序都经过编译器核对，但请你自己敲，并且故意改坏一两处，看看编译器怎么骂你——报错信息本身就是这门语言最好的老师。
+\end{tip}
+
+\mainmatter
+\setcounter{page}{1}
+
+\include{chapters/ch01}
+\include{chapters/ch02}
+\include{chapters/ch03}
+\include{chapters/ch04}
+\include{chapters/ch05}
+\include{chapters/ch06}
+\include{chapters/ch07}
+\include{chapters/ch08}
+\include{chapters/ch09}
+\include{chapters/ch10}
+\include{chapters/ch11}
+\include{chapters/ch12}
+\include{chapters/ch13}
+\include{chapters/ch14}
+
+\appendix
+\include{appendices/appa}
+\include{appendices/appb}
+\include{appendices/appc}
+
+\end{document}
+
+
+
+
+
+
+

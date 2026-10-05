@@ -1,0 +1,297 @@
+\chapter{输出、字符串与命令行}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用三个输出重载，并知道模板串里布尔值为什么变成 1；
+  \item 分清 \pn{String} 与 \pn{WStr}，不再被“类型是 String，期望 WStr”卡住；
+  \item 掌握字符串的常用方法与拼接方式；
+  \item 会读命令行参数，写一个能接受输入的小工具。
+\end{itemize}
+\end{objectives}
+
+\section{输出只有三个入口}
+
+\pn{System.Console} 提供的输出能力只有三个：
+
+\begin{code}
+using System.Console as con;
+
+con.WriteLine(w"一行文字");     // 收 WStr
+con.WriteLineInt(42);           // 收 int32
+con.WriteLineBool(true);        // 收 bool，打印 true / false
+\end{code}
+
+三个都写到同一处：运行器的日志流。用 \pn{pnb run} 时它显示在终端；打包成 exe 后同样显示在控制台窗口。
+
+日常最常用的是第一个，配合模板串几乎能拼出任何输出：
+
+\begin{code}
+let name: WStr = w"Ada";
+let n: int32 = 3;
+con.WriteLine(`你好，${name}，这是第 ${n} 行`);
+\end{code}
+
+\begin{warn}[模板串里的布尔值不是 true/false]
+\begin{code}
+let ok: bool = 5 > 3;
+con.WriteLine(`ok=${ok}`);        // 打印 ok=1
+con.WriteLineBool(ok);            // 打印 true
+\end{code}
+模板串把布尔值当整数格式化，于是 \pn{true} 变成 \pn{1}、\pn{false} 变成 \pn{0}。要文字形式就显式用 \pn{WriteLineBool}，或者写 \pn{if (ok) \{ w"true" \} else \{ w"false" \}}。
+\end{warn}
+
+\section{两种字符串}
+
+这是 Penumbra 最容易被误解的设计之一。语言里有两套字符串，不是历史包袱，而是两个不同的承诺：
+
+\begin{longtable}{@{}p{3.4cm}p{3.2cm}p{8.6cm}@{}}
+\toprule
+写法 & 类型 & 用在哪 \\
+\midrule
+\pn{"abc"} & \pn{String} & UTF-8。纯文本处理、自己算着玩、解析文件内容。 \\
+\pn{w"abc"} & \pn{WStr} & UTF-16。日志、控制台、所有 Win32 API、所有 BCL 的文本参数。 \\
+\bottomrule
+\end{longtable}
+
+判断方法只有一句：\textbf{要交给系统或日志，就用 \pn{w"…"}；只在自己代码里转，随便。} 写错了编译器会直接说“类型是 String，期望 WStr”，不会偷偷转换。
+
+为什么不做自动转换？因为“什么时候转、转几次、转完谁负责释放”这三个问题一旦藏起来，性能问题和乱码问题就会一起藏起来。语言选择让你看见它们。
+
+\section{模板串的四条规矩}
+
+模板串用反引号包住，\pn{\$\{…\}} 里放表达式：
+
+\begin{code}
+let a: int32 = 2;
+let b: int32 = 3;
+con.WriteLine(`${a} + ${b} = ${a + b}`);
+\end{code}
+
+四条规矩，违反了都报词法错误：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item \textbf{只能写一行}。要换行写 \pn{\textbackslash n}，不能直接在源码里断行。
+  \item \textbf{想打美元符号写 \pn{\textbackslash\$}}，想打反引号写 \pn{\textbackslash`}。
+  \item \textbf{大括号里可以是任意表达式}，不限于变量名。
+  \item \textbf{产出的是 \pn{WStr}}，不是 \pn{String}。
+\end{enumerate}
+
+\section{常用方法}
+
+\pn{WStr} 与 \pn{String} 各有一套内建方法，名字一致，不能混用。下表是最常用的十个：
+
+\begin{longtable}{@{}p{6.4cm}p{2.4cm}p{6.4cm}@{}}
+\toprule
+方法 & 返回 & 说明 \\
+\midrule
+\pn{s.Length()} & \pn{int32} & UTF-16 码元数（不是“字数”） \\
+\pn{s.IsEmpty()} & \pn{bool} & 是否空串 \\
+\pn{s.Contains(t)} & \pn{bool} & 是否包含子串 \\
+\pn{s.StartsWith(t)} / \pn{EndsWith(t)} & \pn{bool} & 前缀 / 后缀 \\
+\pn{s.IndexOf(t)} & \pn{int32} & 首次出现位置，找不到是 \pn{-1} \\
+\pn{s.Substring(start, len)} & \pn{WStr} & 越界自动截断，不抛异常 \\
+\pn{s.ToUpper()} / \pn{ToLower()} & \pn{WStr} & Unicode 大小写 \\
+\pn{s.Trim()} & \pn{WStr} & 去掉首尾空白 \\
+\pn{s.ToString()} & \pn{WStr} & 统一转宽字符串 \\
+\pn{s.Length()} 之外的长度 & — & 字节长度要走 \pn{Bytes}，不是这里 \\
+\bottomrule
+\end{longtable}
+
+\begin{program}{3-1}
+namespace book.text;
+
+using System.Console as con;
+
+fn Main() -> Result<(), WinError> {
+    let raw: WStr = w"  Penumbra is a systems language.  ";
+    let s: WStr = raw.Trim();
+
+    con.WriteLine(`原文长度 ${raw.Length()}，去空白后 ${s.Length()}`);
+    let has: bool = s.Contains(w"Penumbra");
+    let hasText: WStr = if (has) { w"是" } else { w"否" };
+    con.WriteLine(`包含 Penumbra：${hasText}`);
+    con.WriteLine(`第一次出现位置 ${s.IndexOf(w"is")}`);
+    con.WriteLine(`前 8 个码元：${s.Substring(0, 8)}`);
+    con.WriteLine(`大写：${s.ToUpper()}`);
+
+    let words: int32 = CountWords(s);
+    con.WriteLine(`词数约 ${words}`);
+    return Ok(());
+}
+
+fn CountWords(s: WStr) -> int32 {
+    var count = 0;
+    var inWord = false;
+    var i = 0;
+    while (i < s.Length()) {
+        let ch: WStr = s.Substring(i, 1);
+        if (ch == w" ") {
+            inWord = false;
+        } else if (!inWord) {
+            inWord = true;
+            count += 1;
+        }
+        i += 1;
+    }
+    return count;
+}
+\end{program}
+
+输出：
+
+\begin{code}
+原文长度 35，去空白后 31
+包含 Penumbra：是
+第一次出现位置 9
+前 8 个码元：Penumbra
+大写：PENUMBRA IS A SYSTEMS LANGUAGE.
+词数约 5
+\end{code}
+
+\pn{CountWords} 里有两个细节值得看。第一，\pn{Substring(i, 1)} 取一个码元当“字符”用——这门语言没有字符字面量，单字符就是长度 1 的字符串。第二，\pn{!inWord} 里的 \pn{!} 只接受 \pn{bool}，不会把整数当真假。
+
+\section{拼接：没有加号}
+
+\begin{pitfall}[\pn{+} 不能拼字符串]
+\begin{code}
+let a: WStr = w"A" + w"B";   // 错 字符串不能用 `+` 拼接：WStr 与 WStr
+\end{code}
+改用模板串，或者 \pn{System.Text.Concat}：
+\begin{code}
+let a: WStr = `AB`;
+let b: WStr = txt.Concat(w"A", w"B");
+\end{code}
+\end{pitfall}
+
+原地追加可以用 \pn{+=}，两侧类型必须一致：
+
+\begin{code}
+var line = w"";
+line += w"第一段";
+line += w" 第二段";
+\end{code}
+
+底层是写时复制：缓冲独占时原地追加，摊还 O(1)；一旦有别的变量共享同一份缓冲，第一次写入会整串拷贝。\pn{pnb run} 结束时会打印“字符串 拷贝 N / 原地 M”，循环里大量拼接时可以拿它验证自己有没有退化成反复拷贝。
+
+\section{把数字变成字符串}
+
+模板串能完成大部分工作，但有时你就是需要一个 \pn{WStr} 变量：
+
+\begin{code}
+using System.Text as txt;
+
+let n: int32 = -42;
+let s1: WStr = txt.FromInt(n);          // "-42"
+let s2: WStr = txt.FromUInt(42 as uint);
+\end{code}
+
+反方向是解析，它会失败，所以返回 \pn{Result}：
+
+\begin{code}
+let r: Result<int32, WinError> = txt.ParseInt(w"42");
+switch r {
+    case Ok(v): con.WriteLine(`解析成功 ${v}`)
+    case Err(e): con.WriteLine(`解析失败，错误码 ${e.code}`)
+}
+\end{code}
+
+\section{读命令行参数}
+
+没有标准输入，但有命令行。\pn{System.Cli} 提供四个函数：
+
+\begin{longtable}{@{}p{5.8cm}p{3.2cm}p{6.2cm}@{}}
+\toprule
+函数 & 返回 & 说明 \\
+\midrule
+\pn{ArgCount()} & \pn{int32} & 用户参数个数（不含 exe 名） \\
+\pn{Arg(i)} & \pn{WStr} & 第 i 个参数，越界返回空串 \\
+\pn{HasFlag(name)} & \pn{bool} & 有没有 \pn{--name} 或 \pn{-name} \\
+\pn{Option(name, fallback)} & \pn{WStr} & 取 \pn{--name=value} 或 \pn{--name value} \\
+\bottomrule
+\end{longtable}
+
+\begin{program}{3-2}
+namespace book.sum;
+
+using System.Console as con;
+using System.Cli as cli;
+using System.Text as txt;
+
+fn Main() -> Result<(), WinError> {
+    if (cli.ArgCount() == 0) {
+        con.WriteLine(w"用法：pnb run sum.pnb -- 1 2 3");
+        return Ok(());
+    }
+
+    var total = 0;
+    var bad = 0;
+    var i = 0;
+    while (i < cli.ArgCount()) {
+        let a: WStr = cli.Arg(i);
+        if (a.StartsWith(w"--")) {
+            i += 1;
+            continue;
+        }
+        let r: Result<int32, WinError> = txt.ParseInt(a);
+        switch r {
+            case Ok(v): { total += v; }
+            case Err(_): {
+                bad += 1;
+                con.WriteLine(`跳过非数字参数：${a}`);
+            }
+        }
+        i += 1;
+    }
+
+    con.WriteLine(`合计 ${total}，跳过 ${bad} 个`);
+    if (cli.HasFlag(w"verbose")) {
+        con.WriteLine(w"（verbose 模式）");
+    }
+    return Ok(());
+}
+\end{program}
+
+运行：
+
+\begin{code}
+pnb run sum.pnb -- 1 2 x 3 --verbose
+跳过非数字参数：x
+合计 6，跳过 1 个
+（verbose 模式）
+\end{code}
+
+注意 \pn{pnb} 自己的参数与程序的参数用 \pn{--} 隔开。\pn{--} 之后的东西原样交给程序，\pn{pnb} 不再解释。
+
+\begin{summary}
+\begin{itemize}
+  \item 输出只有 \pn{WriteLine}、\pn{WriteLineInt}、\pn{WriteLineBool} 三个入口。
+  \item 字符串分 \pn{String}（UTF-8）与 \pn{WStr}（UTF-16）；系统与日志要后者。
+  \item 模板串单行、产出 \pn{WStr}，布尔值会变成 1/0。
+  \item 字符串不能相加，用模板串或 \pn{Concat}；原地追加用 \pn{+=}。
+  \item 命令行参数从 \pn{System.Cli} 取，\pn{pnb} 与程序的参数用 \pn{--} 分隔。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么 \pn{Substring} 越界不报错？]
+因为它被设计成“取一段能取到的内容”，而不是“必须精确取到”。做协议解析时这很方便，但也意味着你要自己检查长度，别指望它替你把关。
+
+\item[长度为什么不是字数？]
+\pn{Length()} 返回 UTF-16 码元数。一个汉字通常算 1 个码元，但表情符号等增补平面字符算 2 个。要按“人眼看到的字符”计数，需要自己处理代理对。
+
+\item[\pn{String} 和 \pn{WStr} 之间怎么转？]
+BCL 提供了转换函数，最常用的是把 \pn{String} 交给需要 \pn{WStr} 的位置之前显式转换。本书的原则是：一开始就选对类型，少转。文件内容用 \pn{String} 读进来做处理，输出时再转成 \pn{WStr}。
+
+\item[没有标准输入，那交互式程序怎么写？]
+用命令行参数、配置文件或图形界面。这是刻意的取舍：控制台交互在不同终端下行为差异太大，语言把它留给上层库，而不是塞进核心。
+\end{qa}
+
+\begin{projects}
+\item 写一个 \pn{wordcount} 工具：接受一个命令行参数作为文本，输出字符数、词数、最长单词。不许用正则。
+\item 写一个 \pn{caesar} 工具：把参数里的文本按给定偏移做凯撒位移，只处理 ASCII 字母，其它字符原样保留。
+\item 改进程序 3-2：支持 \pn{--sum} 与 \pn{--avg} 两个开关，默认求和；平均值用 \pn{float} 输出两位小数（提示：先乘 100 取整再拆开打印）。
+\end{projects}
+
+
+
+

@@ -1,0 +1,228 @@
+\chapter{变量、类型与表达式}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 分清 \pn{let} 与 \pn{var}，知道为什么这门语言把两者分开；
+  \item 记住一整套标量类型名，不再写 \pn{int64}、\pn{float64}；
+  \item 会用 \pn{as} 做显式转换，并知道转换会截断什么；
+  \item 会写算术、比较、逻辑与三元表达式，理解短路求值。
+\end{itemize}
+\end{objectives}
+
+\section{两种声明，一条界线}
+
+Penumbra 定义变量只有两个关键字，分工非常干脆：
+
+\begin{code}
+let count: int32 = 0;      // 我明确知道类型，写在明面上
+var total = 0;             // 让编译器从右值推，IDE 会给 ST-W010 提示
+let later: int32;          // 只声明，等会儿再赋值
+\end{code}
+
+\textbf{\pn{let} 必须写类型，\pn{var} 不许写类型。} 这不是风格建议，而是语法规则：写成 \pn{var x: int32 = 1;} 会直接报“\pn{var} 不接受类型标注”，写成 \pn{let x = 1;} 会报“\pn{let} 必须写出类型”。
+
+为什么非要分开？因为这两种写法在阅读时的信息量完全不同。看到 \pn{let ratio: float = …}，你立刻知道它是双精度浮点；看到 \pn{var ratio = …}，你得往右看才能知道。语言把选择权交给你，同时逼你承认自己选的是哪一种。本书的写法是：\textbf{参数、字段、返回值一律写类型；函数体里的临时变量用 \pn{var} 省事。}
+
+\begin{tip}[只声明不赋值]
+\pn{let k: int32;} 合法，但在赋值之前读它是没有意义的值。养成“声明时就给初值”的习惯，能省掉一类难查的问题。
+\end{tip}
+
+\section{类型清单}
+
+这门语言在 2026 年的规范里做过一次“去后缀”清理：\textbf{六十四位类型不写后缀}，\pn{int64}、\pn{uint64}、\pn{float64} 以及 C\# 的 \pn{long}、\pn{short}、\pn{byte}、\pn{double} 全部是硬错误（\pn{PN-T101}）。现行清单如下：
+
+\begin{longtable}{@{}p{3.6cm}p{5.3cm}p{6.6cm}@{}}
+\toprule
+类别 & 写法 & 说明 \\
+\midrule
+有符号整数 & \pn{int8} \pn{int16} \pn{int32} \pn{int} & \pn{int} 是 64 位，\pn{int32} 是 32 位 \\
+无符号整数 & \pn{uint8} \pn{uint16} \pn{uint32} \pn{uint} & 同上，\pn{uint} 为 64 位 \\
+浮点 & \pn{float32} \pn{float} & \pn{float} 是 64 位双精度 \\
+布尔 & \pn{bool} & 只有 \pn{true} 与 \pn{false} \\
+指针宽度整数 & \pn{intptr} \pn{uintptr} & 跟平台位宽一致，调 Win32 时用 \\
+文本 & \pn{String} \pn{WStr} \pn{WStrBuf} & UTF-8 / UTF-16 / 可写宽缓冲 \\
+字节 & \pn{Bytes} \pn{BytesMut} & 只读 / 可写字节序列 \\
+资源 & \pn{handle<T>} & 可关闭的线性资源，第 9 章讲 \\
+结果 & \pn{Result<T,E>} \pn{Option<T>} & 第 8 章讲 \\
+容器 & \pn{List<T>} \pn{Dictionary<K,V>} & 第 7 章讲 \\
+任务 & \pn{Task<T>} & 第 11 章讲 \\
+\bottomrule
+\end{longtable}
+
+\begin{warn}[\pn{int} 不是 \pn{int32} 的缩写]
+这是从 C\# 转过来的人最容易踩的一脚：在 Penumbra 里 \pn{int} 是 \textbf{64 位}，\pn{int32} 才是 32 位。写 Win32 声明时这两个名字写错，编译器会用 \pn{PN-E014} 告诉你“签名类型与声明的 ABI 类型对不上”。判断方法很简单：凡是要交给系统 API 的整数，先想清楚它到底是 32 位还是 64 位。
+\end{warn}
+
+\section{字面量与自动适配}
+
+字面量是写在代码里的常量值。它们有一个很方便的性质：\textbf{会按左边的类型自动适配}。
+
+\begin{code}
+let a: int32 = 42;          // 42 当成 int32
+let b: int = 42;            // 同一个 42 当成 64 位
+let c: uint32 = 0xFF_FF;    // 十六进制，下划线只是分组，值是 65535
+let d: float = 3.14;        // 浮点字面量
+let e: bool = true;
+\end{code}
+
+但变量不会自动适配。把 \pn{int32} 的值塞进 \pn{int} 变量，编译器要求你写出 \pn{as}：
+
+\begin{code}
+let small: int32 = 7;
+let big: int = small as int;   // 必须写 as
+\end{code}
+
+\begin{pitfall}[“字面量能过、变量不能过”]
+\begin{code}
+let a: int32 = 1;
+let b: int = a;        // 错 变量 b 的标注类型是 int，初始值是 int32
+let c: int = 1;        // 对 字面量直接按左边类型解释
+\end{code}
+看到这条错误不要怀疑人生：它不是让你加 \pn{as} 就完事，而是在提醒你“这里真的发生了一次宽度变化”。
+\end{pitfall}
+
+\section{用 as 转换，以及它会切掉什么}
+
+\pn{as} 是标量之间的显式转换，规则和 C 的强制转换一致：\textbf{窄化按二进制截断，浮点转整数向零取整}。
+
+\begin{program}{2-1}
+namespace book.cast;
+
+using System.Console as con;
+
+fn Main() -> Result<(), WinError> {
+    let big: int = 4000000000;
+    let small: int32 = big as int32;
+    con.WriteLine(`窄化后 ${small}`);
+
+    let f: float = 3.9;
+    let cut: int = f as int;
+    con.WriteLine(`3.9 转整数 ${cut}`);
+
+    let back: float = cut as float;
+    con.WriteLine(`再转回来 ${back}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+窄化后 -294967296
+3.9 转整数 3
+再转回来 3
+\end{code}
+
+第一行值得盯着看：\pn{4000000000} 在 32 位里有符号解释就是负数。这不是 bug，是“窄化就是截断”的直接后果。凡是可能超出目标范围的转换，转换之前先判断范围，或者干脆换一个更宽的类型。
+
+\section{常量}
+
+常量在模块级声明，写在函数外面：
+
+\begin{code}
+const int32 Buffer_Max = 4096;
+const WStr App_Name = w"Penumbra";
+\end{code}
+
+常量没有“运行期初始化”这一步，它就是编译期的一个名字。命名习惯上，本书用“名词\_单位”或全大写，你怎么写都行，只要团队统一。
+
+\section{运算符}
+
+优先级从低到高如下表。记不住就加括号——括号永远不丢人。
+
+\begin{longtable}{@{}p{2.2cm}p{7.4cm}p{5.9cm}@{}}
+\toprule
+优先级 & 运算符 & 说明 \\
+\midrule
+1 & \pn{? :} & 三元，\pn{c ? a : b} \\
+2 & \pn{||} & 或 \\
+3 & \pn{\&\&} & 且 \\
+4 & \pn{==} \pn{!=} & 相等 / 不等 \\
+5 & \pn{<} \pn{<=} \pn{>} \pn{>=} & 比较 \\
+6 & \pn{+} \pn{-} & 加减 \\
+7 & \pn{*} \pn{/} \pn{\%} & 乘、除、取余 \\
+8 & \pn{!} \pn{-} \pn{move} \pn{as} \pn{?} \pn{.} \pn{::} & 一元与后缀 \\
+\bottomrule
+\end{longtable}
+
+几个必须记住的语义：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \textbf{整数除法向零截断}：\pn{-7 / 2} 得 \pn{-3}，不是 \pn{-4}。
+  \item \textbf{取余的符号跟被除数}：\pn{-7 \% 2} 得 \pn{-1}，\pn{7 \% -2} 得 \pn{1}。
+  \item \textbf{\pn{\&\&} 与 \pn{||} 短路}：左边能决定结果时，右边不求值。不要把“必须执行的副作用”放在右边。
+  \item \textbf{没有位运算}：源码层不提供 \pn{\&}、\pn{|}、\pn{<<}、\pn{>>}，需要时走内联 C++（第 12 章）。
+\end{itemize}
+
+\begin{program}{2-2}
+namespace book.expr;
+
+using System.Console as con;
+
+fn Main() -> Result<(), WinError> {
+    let a: int = -7;
+    let b: int = 2;
+    con.WriteLine(`除 ${a / b} 余 ${a % b}`);
+
+    let score: int32 = 76;
+    let level: WStr = if (score >= 90) { w"优秀" }
+                      else if (score >= 60) { w"及格" }
+                      else { w"不及格" };
+    con.WriteLine(level);
+
+    let label: WStr = score > 0 ? w"正" : w"非正";
+    con.WriteLine(label);
+
+    let both: bool = score > 60 && score < 80;
+    con.WriteLine(if (both) { w"区间内" } else { w"区间外" });
+    return Ok(());
+}
+\end{program}
+
+注意第三个值 \pn{level} 的写法：\pn{if} 在这里不是语句，而是\textbf{表达式}，它的值就是被选中分支的值。这个能力在第 4 章会展开，现在先记住“分支可以产出值”。
+
+\section{语句与表达式}
+
+Penumbra 里区分得很清楚：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \textbf{语句}做一件事，以分号结尾：\pn{total += 1;}、\pn{con.WriteLine(…);}
+  \item \textbf{表达式}产出一个值，可以放在等号右边、参数里、返回位置。
+\end{itemize}
+
+函数体最后一个表达式会自动成为返回值，这是第 5 章的主题。现在只要知道：\pn{return} 不是唯一的返回方式。
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{let} 写类型，\pn{var} 靠推导，两者不能互换写法。
+  \item 64 位类型叫 \pn{int}、\pn{uint}、\pn{float}；\pn{int64} 一类名字已被移除。
+  \item 字面量会适配左边类型，变量不会，必须写 \pn{as}。
+  \item 窄化按位截断，浮点转整数向零取整；转换前先想范围。
+  \item 整数除法向零截断，取余符号跟被除数，逻辑运算短路。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么不允许字符串用 \pn{+} 拼接？]
+因为这门语言有两种字符串，\pn{String} 与 \pn{WStr}，混加会产生“结果到底是哪种”的问题。语言干脆禁止 \pn{+}，只留两条路：模板串（反引号加 \pn{\$\{…\}}）和 \pn{System.Text} 里的 \pn{Concat}。原地追加仍可用 \pn{+=}，但两侧类型必须一致。
+
+\item[\pn{int} 是 64 位，那数组下标、循环计数用哪个？]
+用 \pn{int32} 或 \pn{int} 都行，编译器不强制。和 Win32 打交道时用定宽类型更安全；纯计算用 \pn{int} 更省心。本书统一：普通计数用 \pn{int32}，需要大范围或和 BCL 交互时用 \pn{int}。
+
+\item[常量能不能写在函数里面？]
+不能。\pn{const} 是模块级声明，写在函数体里会报语法错误。函数内需要“不变的值”，用 \pn{let} 定义一次即可。
+
+\item[为什么没有位运算？]
+因为源码层刻意保持小：位运算只在写驱动、编解码、哈希这类底层代码时需要，而这些场景通常已经要调外部库。真需要时用 \pn{[Unsafe(CPP)]} 块写 C++ 子集，第 12 章有例子。
+\end{qa}
+
+\begin{projects}
+\item 写一个程序，读入（写死在代码里即可）三个整数，输出它们的和、平均值（用 \pn{float}）、最大值、最小值。
+\item 打印一张 1 到 20 的“平方 / 立方 / 平方根近似值”表。平方根用牛顿迭代自己算，不许调库。
+\item 用三元表达式和 \pn{if} 表达式各写一遍“成绩转等级”，比较两种写法哪個更好读，把结论写成注释留在代码里。
+\item 故意写 \pn{let x: int32 = 3.9;}，看编译器怎么说；再写 \pn{let y: int32 = 3.9 as int32;}，解释两次结果为什么不同。
+\end{projects}
+
+
+
+
