@@ -1,0 +1,339 @@
+\chapter{分支与循环}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用 \pn{if} / \pn{else} / \pn{unless} 写出清楚的条件分支；
+  \item 知道 \pn{if} 与 \pn{switch} 都能当表达式，以及 \pn{switch} 不检查“是否覆盖全部情况”；
+  \item 掌握四种循环与区间循环的边界；
+  \item 会用 \pn{break} / \pn{continue} 控制流程，并知道它们的限制。
+\end{itemize}
+\end{objectives}
+
+\section{条件必须是布尔值}
+
+\begin{code}
+if (score >= 60) {
+    con.WriteLine(w"及格");
+} else if (score >= 30) {
+    con.WriteLine(w"补考");
+} else {
+    con.WriteLine(w"重修");
+}
+\end{code}
+
+三条硬规矩：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item \textbf{条件必须是 \pn{bool}}。\pn{if (n)} 里 \pn{n} 是整数会报“if 条件必须是 bool”。这门语言没有“非零即真”。
+  \item \textbf{花括号不能省}。\pn{if (f) DoIt();} 会报“期望 \{”。
+  \item \textbf{括号可以省}。\pn{if f \{ … \}} 合法，但本书一律带括号，读起来边界更清楚。
+\end{enumerate}
+
+\section{把否定写成正面：unless}
+
+\begin{code}
+unless (ready) {
+    con.WriteLine(w"还没准备好");
+} else {
+    con.WriteLine(w"继续");
+}
+\end{code}
+
+\pn{unless (x)} 就是 \pn{if (!x)}。它唯一的价值是让“不满足就先处理”的代码读起来顺：
+
+\begin{code}
+unless (score >= 0 && score <= 100) {
+    return w"分数异常";
+}
+\end{code}
+
+比 \pn{if (!(score >= 0 \&\& score <= 100))} 少一层否定，读者不用在脑子里翻一次。注意 \pn{unless} \textbf{不能当表达式}，\pn{let v = unless …} 会报错。
+
+\section{if 也是表达式}
+
+当 \pn{if} 出现在需要值的位置，它的每个分支都必须给出同一种类型的值：
+
+\begin{code}
+let label: WStr = if (n > 0) { w"正数" } else { w"零或负" };
+\end{code}
+
+这带来一个很实用的结果：\textbf{可以用它替代三元运算符，而且更易读}。三元仍可用（\pn{c ? a : b}），但分支里一旦需要多步计算，就该换成 \pn{if} 表达式。
+
+\begin{warn}[分支都 return，尾部就没有值]
+\begin{code}
+fn Clamp(n: int32) -> int32 {
+    if (n > 100) { return 100; }
+    return n;
+}
+\end{code}
+上面这样写是对的。但如果函数体最后只剩一个“两支都 \pn{return}”的 \pn{if}，编译器会认为函数体的值是 \pn{()}，于是报“函数体的值是 ()”。两种改法：让分支给值，或者在 \pn{if} 之后补一条 \pn{return}。
+\end{warn}
+
+\begin{program}{4-1}
+namespace book.grade;
+
+using System.Console as con;
+
+fn Grade(score: int32) -> WStr {
+    unless (score >= 0 && score <= 100) {
+        return w"分数异常";
+    }
+    if (score == 100) {
+        return w"满分";
+    }
+    if (score >= 90) {
+        return w"优秀";
+    }
+    if (score >= 60) {
+        return w"及格";
+    }
+    return w"不及格";
+}
+
+fn Main() -> Result<(), WinError> {
+    let scores: List<int32> = List::New();
+    scores.Add(100);
+    scores.Add(83);
+    scores.Add(41);
+    scores.Add(120);
+
+    for i in 0..scores.Count() {
+        let s: int32 = scores.Get(i);
+        let tip: WStr = if (s >= 60) { w"" } else { w"（需要补考）" };
+        con.WriteLine(`${s} 分：${Grade(s)}${tip}`);
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+100 分：满分
+83 分：及格
+41 分：不及格（需要补考）
+120 分：分数异常
+\end{code}
+
+这段代码里没有任何 \pn{else}：每个分支都提前 \pn{return}，后面的语句天然成为“否则”。这种写法叫卫语句（guard clause），比层层缩进好读。语言另有一个 \pn{guard \{ … \}} 表达式，语义不同，第 8 章再讲。
+
+\section{switch：按值分支}
+
+\pn{switch} 的写法是 \pn{case 模式: 值}，不是 \pn{=>}。分支之间不用逗号也不用分号，直接换行写下一个。
+
+\begin{program}{4-2}
+namespace book.level;
+
+using System.Console as con;
+using System.Text as txt;
+
+enum Level {
+    Low;
+    Mid;
+    High;
+}
+
+fn Describe(l: Level) -> WStr {
+    return switch l {
+        case Level::Low: w"低"
+        case Level::Mid: w"中"
+        case Level::High: w"高"
+    };
+}
+
+fn ParseLevel(text: WStr) -> Result<Level, WinError> {
+    let n: Result<int32, WinError> = txt.ParseInt(text);
+    let v: int32 = n?;
+    if (v < 0 || v > 2) {
+        return Err(WinError { code = 87 });
+    }
+    return switch v {
+        case 0: Ok(Level::Low)
+        case 1: Ok(Level::Mid)
+        default: Ok(Level::High)
+    };
+}
+
+fn Main() -> Result<(), WinError> {
+    let inputs: List<WStr> = List::New();
+    inputs.Add(w"0");
+    inputs.Add(w"2");
+    inputs.Add(w"9");
+    inputs.Add(w"abc");
+
+    for i in 0..inputs.Count() {
+        let text: WStr = inputs.Get(i);
+        let r: Result<Level, WinError> = ParseLevel(text);
+        let line: WStr = switch r {
+            case Ok(l): `输入 ${text} -> ${Describe(l)}`
+            case Err(e): `输入 ${text} -> 错误码 ${e.code}`
+        };
+        con.WriteLine(move line);
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+输入 0 -> 低
+输入 2 -> 高
+输入 9 -> 错误码 87
+输入 abc -> 错误码 87
+\end{code}
+
+能用的模式有六种：
+
+\begin{longtable}{@{}p{4.6cm}p{4.3cm}p{6.3cm}@{}}
+\toprule
+模式 & 例子 & 含义 \\
+\midrule
+字面量 & \pn{case 200:} & 等于这个值 \\
+常量路径 & \pn{case user.WM\_PAINT:} & 等于那个常量 \\
+枚举变体 & \pn{case Level::Low:} & 是这个变体 \\
+带数据的变体 & \pn{case Shape::Circle(r):} & 是这变体，把数据绑到 \pn{r} \\
+结果 / 可选 & \pn{case Ok(v):} \pn{case None:} & 拆 \pn{Result} / \pn{Option} \\
+通配 & \pn{case \_:} & 任何值，不绑定 \\
+\bottomrule
+\end{longtable}
+
+\begin{pitfall}[switch 不检查覆盖，也没有区间]
+编译器不要求你写 \pn{default}，也不会检查“所有枚举成员都覆盖了吗”。漏掉的分支在运行时走到“没有匹配”的路径，值是未定义的。\textbf{另外，Penumbra 的 \pn{switch} 不支持区间模式}：\pn{case 90..99:} 会报“期望 :，实际是 ..”。要分段，就在分支里写 \pn{if}，或者像程序 4-1 那样用卫语句。
+\end{pitfall}
+
+分支的冒号后面如果是多条语句，要用花括号包成一个块，块最后的值就是整个分支的值。如果分支只是执行动作、不产生值，\pn{switch} 就退化成普通的分支语句，此时每个分支的值应当是 \pn{()}，最简单的写法是让每个分支都是 \pn{\{ … \}} 块。
+
+\section{四种循环}
+
+\begin{longtable}{@{}p{6.1cm}p{9.2cm}@{}}
+\toprule
+写法 & 什么时候用 \\
+\midrule
+\pn{while (cond) \{ … \}} & 条件为真就继续 \\
+\pn{until (cond) \{ … \}} & 条件不成立就继续，等于 \pn{while (!cond)} \\
+\pn{do \{ … \} while (cond);} & 至少执行一次 \\
+\pn{loop \{ … break; \}} & 死循环，靠 \pn{break} 出来 \\
+\bottomrule
+\end{longtable}
+
+\begin{code}
+var n = 0;
+while (n < 10) { n += 1; }
+
+until (n >= 20) { n += 1; }
+
+do { n -= 1; } while (n > 0);
+
+loop {
+    if (n >= 3) { break; }
+    n += 1;
+}
+\end{code}
+
+\section{两种 for}
+
+\textbf{经典三段式}，括号不能省，三部分都可以空着（\pn{for (;;)} 就是死循环）：
+
+\begin{code}
+for (var i = 0; i < 3; i += 1) {
+    con.WriteLine(`i=${i}`);
+}
+\end{code}
+
+\textbf{区间循环}，只认整数，\pn{..} 左闭右开，\pn{..=} 两头都含：
+
+\begin{code}
+for i in 0..5 { … }            // 0 1 2 3 4
+for i in 0..=10 step 2 { … }   // 0 2 4 6 8 10
+for i in 5..0 step -1 { … }    // 5 4 3 2 1
+\end{code}
+
+\begin{pitfall}[区间循环不能遍历容器]
+\pn{for x in xs} 这种写法不存在。要遍历 \pn{List}，得自己配下标：
+\begin{code}
+for i in 0..xs.Count() {
+    let v: int32 = xs.Get(i);
+    …
+}
+\end{code}
+\end{pitfall}
+
+\section{break 与 continue}
+
+两者都只带分号，不带值：\pn{break;} 跳出当前这一层循环，\pn{continue;} 跳到下一轮。它们只影响最内层循环，没有标签跳转。
+
+\begin{program}{4-3}
+namespace book.loop;
+
+using System.Console as con;
+
+fn Steps(start: int) -> int {
+    var n = start;
+    var steps = 0;
+    until (n == 1) {
+        if (n % 2 == 0) {
+            n = n / 2;
+        } else {
+            n = n * 3 + 1;
+        }
+        steps += 1;
+        if (steps > 1000) {
+            con.WriteLine(w"超过 1000 步，判定为异常输入");
+            break;
+        }
+    }
+    return steps;
+}
+
+fn Main() -> Result<(), WinError> {
+    for i in 1..=10 {
+        con.WriteLine(`${i} 需要 ${Steps(i)} 步到 1`);
+    }
+
+    for i in 1..=9 {
+        var line = w"";
+        for j in 1..=9 {
+            if (j > i) { continue; }
+            line += `${i}x${j}=${i * j} `;
+        }
+        con.WriteLine(move line);
+    }
+    return Ok(());
+}
+\end{program}
+
+程序里有两处值得注意。第一，\pn{Steps} 的参数类型是 \pn{int}（64 位），因为考拉兹序列的中间值可能超过 32 位。第二，内层循环用 \pn{continue} 跳过上三角，外层每轮重新构造 \pn{line}，最后用 \pn{move line} 交给 \pn{WriteLine}——这是第 9 章“按地址传递”的提前预演，现在照抄即可。
+
+\begin{summary}
+\begin{itemize}
+  \item 条件必须是 \pn{bool}，分支必须带花括号，括号可省。
+  \item \pn{unless} 是 \pn{if (!…)} 的另一种读法，不能当表达式。
+  \item \pn{if} 与 \pn{switch} 都能产出值；\pn{switch} 不检查覆盖，也没有区间模式。
+  \item 循环有 \pn{while}、\pn{until}、\pn{do…while}、\pn{loop}，以及三段式与区间两种 \pn{for}。
+  \item \pn{break} / \pn{continue} 只作用于最内层循环，没有标签跳转。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么 \pn{if (n)} 不行？C 里可以。]
+因为“非零即真”会把“我忘了比较”和“我就是要判断非零”混成同一种写法。语言要求你写出意图：\pn{if (n != 0)}。
+
+\item[\pn{switch} 能替代所有 \pn{if} 吗？]
+不能。\pn{switch} 匹配的是“值等于什么”，\pn{if} 处理的是任意布尔组合。经验法则是：三个以上同源值的分支用 \pn{switch}，条件之间没有共同主语时用 \pn{if}。
+
+\item[区间循环的 \pn{step} 能为 0 吗？]
+不能，写 0 会得到编译错误。步长为负时，起止会自动按“从大到小”走，不用改比较方向。
+
+\item[有没有 \pn{goto}？]
+没有。也没有带标签的 \pn{break}。需要跳出多层时，把内层循环包成函数并 \pn{return}，比标签更清楚。
+\end{qa}
+
+\begin{projects}
+\item 打印 1 到 100 之间所有能被 3 或 5 整除但不能同时被两者整除的数，每行十个。
+\item 用 \pn{switch} 写一个“石头剪刀布”的判定函数，输入是两个 0/1/2 的整数，输出胜者。要求覆盖所有九种组合，并且不写 \pn{default}——然后故意传一个 3 进去，观察会发生什么，把结论写进注释。
+\item 打印一个菱形：给定奇数 \pn{n}，输出 \pn{n} 行的星号菱形。只用 \pn{for} 与字符串拼接。
+\item 重写程序 4-3 的乘法表，要求输出对齐成三角形，且不使用 \pn{move line}（提示：每次直接构造完整一行再打印）。
+\end{projects}
+
+

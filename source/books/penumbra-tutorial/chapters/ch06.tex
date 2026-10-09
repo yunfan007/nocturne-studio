@@ -1,0 +1,326 @@
+\chapter{结构体、方法与枚举}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会定义结构体、构造它、给它挂方法；
+  \item 搞清楚这门语言的结构体是\textbf{引用语义}，赋值不会自动复制；
+  \item 会用枚举表示“几种情况之一”，并知道每个变体只能带一个数据；
+  \item 会写 \pn{deinit}，并知道它在什么时候执行。
+\end{itemize}
+\end{objectives}
+
+\section{定义与构造}
+
+\begin{code}
+[local]
+struct Vec2 {
+    x: int32,
+    y: int32,
+}
+\end{code}
+
+字段写 \pn{名字: 类型}，字段之间用逗号或分号都行，最后一个可以带逗号。构造时写字段名：
+
+\begin{code}
+let a: Vec2 = Vec2 { x = 1, y = 2 };
+let b: Vec2 = new Vec2 { x = 3, y = 4 };   // 加 new 等价
+\end{code}
+
+\begin{pitfall}[没有自定义构造函数]
+\pn{new Vec2(1, 2)} 会报“本语言不提供自定义构造函数”。想提供“像构造函数一样的东西”，写一个静态方法：
+\begin{code}
+impl Vec2 {
+    fn New(x: int32, y: int32) -> Vec2 { Vec2 { x = x, y = y } }
+}
+let a: Vec2 = Vec2::New(1, 2);
+\end{code}
+\end{pitfall}
+
+\section{impl：用第一个参数区分静态与实例}
+
+\begin{code}
+impl Vec2 {
+    fn New(x: int32, y: int32) -> Vec2 { … }          // 静态：Vec2::New(…)
+    fn Add(self: Vec2, other: Vec2) -> Vec2 { … }     // 实例：a.Add(b)
+}
+\end{code}
+
+判断规则只有一条：\textbf{第一个参数是不是 \pn{self}}。是，就是实例方法，用点调用；不是，就是静态方法，用 \pn{类型::方法} 调用。
+
+\pn{self} 不需要在调用点显式传，编译器自动把接收者放进去。方法内部访问字段写 \pn{self.x}。
+
+\section{结构体是引用语义}
+
+这是从 C\# 的 \pn{struct} 转过来的人最容易翻车的地方。看这段：
+
+\begin{code}
+var e = a;      // 不是复制一份，而是多一个指向同一对象的变量
+e.x = 99;
+con.WriteLine(a.Show());   // 打印 (99, 2)
+\end{code}
+
+Penumbra 的结构体是堆上的对象，变量持有的是对它的引用，由引用计数管理生命周期。赋值复制的是引用，所以两个变量看到的是同一份字段。
+
+要真正的副本，自己写一个方法逐字段复制：
+
+\begin{code}
+impl Vec2 {
+    fn Clone(self: Vec2) -> Vec2 {
+        Vec2 { x = self.x, y = self.y }
+    }
+}
+\end{code}
+
+\begin{warn}[“值”和“引用”的分界]
+标量（\pn{int32}、\pn{bool}、\pn{float}）是值，赋值就复制。字符串是值语义（写时复制），赋值后两边互不影响。结构体是引用语义，赋值共享对象。容器里放结构体，放的是引用。
+\end{warn}
+
+\begin{program}{6-1}
+namespace book.vec;
+
+using System.Console as con;
+
+[local]
+struct Vec2 {
+    x: int32,
+    y: int32,
+}
+
+impl Vec2 {
+    fn New(x: int32, y: int32) -> Vec2 {
+        Vec2 { x = x, y = y }
+    }
+
+    fn Add(self: Vec2, other: Vec2) -> Vec2 {
+        Vec2 { x = self.x + other.x, y = self.y + other.y }
+    }
+
+    fn Scale(self: Vec2, k: int32) -> Vec2 {
+        Vec2 { x = self.x * k, y = self.y * k }
+    }
+
+    fn Clone(self: Vec2) -> Vec2 {
+        Vec2 { x = self.x, y = self.y }
+    }
+
+    fn Show(self: Vec2) -> WStr {
+        return `(${self.x}, ${self.y})`;
+    }
+}
+
+fn Main() -> Result<(), WinError> {
+    let a: Vec2 = Vec2::New(1, 2);
+    let b: Vec2 = Vec2::New(3, 4);
+
+    let sum: Vec2 = a.Add(b);
+    let scaled: Vec2 = sum.Scale(2);
+    con.WriteLine(`a=${a.Show()} b=${b.Show()}`);
+    con.WriteLine(`sum=${sum.Show()} scaled=${scaled.Show()}`);
+
+    let copy: Vec2 = a.Clone();
+    copy.x = 99;
+    con.WriteLine(`改副本后 a=${a.Show()} copy=${copy.Show()}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+a=(1, 2) b=(3, 4)
+sum=(4, 6) scaled=(8, 12)
+改副本后 a=(1, 2) copy=(99, 2)
+\end{code}
+
+把 \pn{Clone()} 换成直接赋值 \pn{let copy = a;}，最后一行就会变成 \pn{a=(99, 2)}。这就是引用语义的直接后果。
+
+\section{枚举：几种情况之一}
+
+\begin{code}
+enum Shape {
+    Dot;                  // 不带数据
+    Circle(r: int32);     // 带一个 int32，字段名 r
+    Rect(p: Vec2);        // 带一个 Vec2
+}
+\end{code}
+
+用法：
+
+\begin{code}
+let s: Shape = Shape::Circle(2);
+let d: Shape = Shape::Dot;
+\end{code}
+
+取里面的数据靠 \pn{switch}：
+
+\begin{code}
+let area: int32 = switch s {
+    case Shape::Dot: 0
+    case Shape::Circle(r): 3 * r * r
+    case Shape::Rect(p): p.x * p.y
+};
+\end{code}
+
+\begin{pitfall}[一个变体只能带一个数据]
+\pn{Rect(w: int32, h: int32)} 会报“期望 :，实际是 ,”。这不是笔误，是语言的限制：变体的载荷只能是一个字段。要带多个值，定义一个结构体再塞进去（程序 6-2 的 \pn{Rect(p: Vec2)} 就是这么做的）。
+\end{pitfall}
+
+\begin{program}{6-2}
+namespace book.shape;
+
+using System.Console as con;
+
+[local]
+struct Vec2 {
+    x: int32,
+    y: int32,
+}
+
+enum Shape {
+    Dot;
+    Circle(r: int32);
+    Rect(p: Vec2);
+}
+
+fn Area(s: Shape) -> int32 {
+    return switch s {
+        case Shape::Dot: 0
+        case Shape::Circle(r): 3 * r * r
+        case Shape::Rect(p): p.x * p.y
+    };
+}
+
+fn Name(s: Shape) -> WStr {
+    return switch s {
+        case Shape::Dot: w"点"
+        case Shape::Circle(_): w"圆"
+        case Shape::Rect(_): w"矩形"
+    };
+}
+
+fn Main() -> Result<(), WinError> {
+    let shapes: List<Shape> = List::New();
+    shapes.Add(Shape::Dot);
+    shapes.Add(Shape::Circle(2));
+    shapes.Add(Shape::Rect(Vec2 { x = 3, y = 4 }));
+
+    for i in 0..shapes.Count() {
+        let s: Shape = shapes.Get(i);
+        let a: int32 = Area(s);
+        con.WriteLine(`${Name(s)}：面积约 ${a}`);
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+点：面积约 0
+圆：面积约 12
+矩形：面积约 12
+\end{code}
+
+带数据的变体在模式里可以用 \pn{\_} 忽略载荷：\pn{case Shape::Circle(\_):} 只判断“是不是圆”，不关心半径。
+
+\section{deinit：对象销毁时做什么}
+
+\begin{code}
+[local]
+struct Holder {
+    tag: int32,
+
+    deinit {
+        con.WriteLine(`释放 Holder ${self.tag}`);
+    }
+}
+\end{code}
+
+\pn{deinit} 没有参数也没有返回值，对象被销毁时自动执行。\textbf{执行时机是“函数结束”，不是“出了某个花括号”。}
+
+\begin{program}{6-3}
+namespace book.life;
+
+using System.Console as con;
+
+[local]
+struct Holder {
+    tag: int32,
+
+    deinit {
+        con.WriteLine(`释放 Holder ${self.tag}`);
+    }
+}
+
+fn MakeAndDrop() {
+    let h: Holder = Holder { tag = 1 };
+    con.WriteLine(`函数里用了一下 ${h.tag}`);
+}
+
+fn Main() -> Result<(), WinError> {
+    MakeAndDrop();
+    con.WriteLine(w"函数已返回");
+
+    let h2: Holder = Holder { tag = 2 };
+    con.WriteLine(w"main 结束前");
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+函数里用了一下 1
+释放 Holder 1
+函数已返回
+main 结束前
+释放 Holder 2
+\end{code}
+
+第一行与第二行之间没有别的输出，说明 \pn{h} 是在 \pn{MakeAndDrop} 返回时释放的，而不是在 \pn{if} 或某个内层块结束时。这个规则对写日志、关句柄很重要：\textbf{想在某个时刻释放，就把对象放进那个作用域，让它随函数结束一起走。}
+
+\section{标注：给编译器一个承诺}
+
+结构体上方的方括号是归属标注，不改变运行期行为，只影响编译器的检查：
+
+\begin{code}
+[local]     struct PerThread { … }    // 只在单线程里用
+[exclusive] struct Owned { … }        // 唯一持有者，不许成环
+[safe]      struct Closed { … }       // 整个引用闭包都不许有环
+[cycle(accepted, "理由")] struct Node { … }   // 知道会成环，认了
+\end{code}
+
+什么都不写，编译时会得到一条 \pn{UM-W001} 警告（“未标注归属语义”）。本书的习惯是：默认写 \pn{[local]}，需要跨线程共享时再认真选一个。第 9 章会把每个标注的含义和代价讲清楚。
+
+\begin{summary}
+\begin{itemize}
+  \item 结构体用 \pn{名字: 类型} 定义字段，用 \pn{类型 \{ 字段 = 值 \}} 构造，没有自定义构造函数。
+  \item \pn{impl} 里第一个参数是 \pn{self} 就是实例方法，否则是静态方法。
+  \item 结构体是引用语义，赋值共享对象；要副本就自己写 \pn{Clone}。
+  \item 枚举变体只能带一个数据，多个值请先包成结构体。
+  \item \pn{deinit} 在函数结束时执行，不随内层花括号提前触发。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[结构体能有几个方法？]
+不限。\pn{impl} 块也可以写多个，编译器会把它们合并到同一个类型上。
+
+\item[枚举能转成整数吗？]
+不能。这里的枚举不是“带名字的整数”，变体可以带数据，所以 \pn{as int32} 不被支持。需要序号就自己在结构体里存一个 \pn{code} 字段。
+
+\item[两个结构体能用 \pn{==} 比较吗？]
+不能直接比较，会报类型错误。需要相等语义时写一个 \pn{fn Equals(self, other) -> bool}，逐字段比较，这也顺便逼你想清楚“相等”的定义。
+
+\item[\pn{deinit} 里能 \pn{await} 吗？]
+不能。析构必须同步完成，异步等待会报错。需要异步清理时，写一个显式的 \pn{Close()} 方法，在还活着的时候调用。
+\end{qa}
+
+\begin{projects}
+\item 给 \pn{Vec2} 加 \pn{Sub}、\pn{Dot}、\pn{LengthSquared}、\pn{Equals}，并写一个程序验证 \pn{(3,4)} 的长度平方是 25。
+\item 用枚举表示“表达式树”：\pn{Num(n)}、\pn{Add(l, r)}、\pn{Mul(l, r)}，写一个 \pn{Eval} 递归求值。载荷只能放一个值，想想怎么把两个子节点塞进去。
+\item 定义一个 \pn{[local] struct Logger}，字段是一个文件名，方法 \pn{Log(msg)} 往文件追加一行，\pn{deinit} 打印“日志已关闭”。先用一个字符串字段模拟，第 12 章再换成真文件。
+\item 把程序 6-2 扩展成“周长 + 面积”，并加一个 \pn{Shape::Line(len)} 变体，让 \pn{Name} 与 \pn{Area} 都覆盖它。
+\end{projects}
+
+

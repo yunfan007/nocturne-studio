@@ -1,0 +1,234 @@
+\chapter{函数}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会定义带参数、带返回值的函数，并知道参数为什么必须写类型；
+  \item 掌握“尾表达式即返回值”的规则和它的三个边界；
+  \item 会用递归解决问题，并知道递归的代价；
+  \item 理解作用域、遮蔽，以及参数是按值传的。
+\end{itemize}
+\end{objectives}
+
+\section{定义的形状}
+
+\begin{code}
+fn Add(a: int32, b: int32) -> int32 {
+    a + b
+}
+\end{code}
+
+四个部分：\pn{fn} 关键字、名字、参数表、箭头与返回类型。参数必须写类型，一个都不能省。返回值如果什么都不返回，\pn{-> …} 整段可以省略：
+
+\begin{code}
+fn SayHi() {
+    con.WriteLine(w"hi");
+}
+\end{code}
+
+也可以显式写 \pn{-> ()}，两者等价。本书的习惯是：有返回值就写清楚，没有就省略。
+
+\section{尾表达式：最后一个值就是返回值}
+
+函数体的\textbf{最后一个表达式}自动成为返回值，不需要 \pn{return}：
+
+\begin{code}
+fn Twice(n: int32) -> int32 { n * 2 }
+fn MaxOf(a: int32, b: int32) -> int32 { if (a > b) { a } else { b } }
+\end{code}
+
+第二条能成立，是因为 \pn{if} 本身是表达式。这条规则让短函数非常干净，但有三个边界必须记住。
+
+\textbf{边界一：提前返回要写 \pn{return}。}
+
+\begin{code}
+fn Clamp(n: int32) -> int32 {
+    if (n > 100) { return 100; }
+    n
+}
+\end{code}
+
+\textbf{边界二：最后一条是“两支都 return 的 if”，函数值就是 \pn{()}。}
+
+\begin{code}
+fn Bad(n: int32) -> int32 {
+    if (n > 0) { return 1; }
+    else { return 0; }
+}
+\end{code}
+
+这段会报“函数 Bad 的返回类型是 int32，函数体的值是 ()”。原因很直接：\pn{if} 作为尾表达式时，它的值来自分支的\textbf{值}，而这两个分支只做了 \pn{return}，没有给值。改法二选一：
+
+\begin{code}
+fn Good(n: int32) -> int32 {
+    if (n > 0) { 1 } else { 0 }
+}
+
+fn AlsoGood(n: int32) -> int32 {
+    if (n > 0) { return 1; }
+    return 0;              // if 之后再补一条
+}
+\end{code}
+
+\textbf{边界三：尾表达式不要在类型上偷懒。} 返回值是 \pn{int32}，尾部表达式却给出 \pn{int}，编译器会拒绝，不会替你窄化。
+
+\section{递归}
+
+Penumbra 的递归就是普通的递归：函数调用自己。没有尾调用优化，深度受栈限制，所以递归适合“层次天然有限”的问题。
+
+\begin{program}{5-1}
+namespace book.prime;
+
+using System.Console as con;
+
+fn IsPrime(n: int32) -> bool {
+    if (n < 2) { return false; }
+    if (n % 2 == 0) { return n == 2; }
+    var d = 3;
+    while (d * d <= n) {
+        if (n % d == 0) { return false; }
+        d += 2;
+    }
+    return true;
+}
+
+fn CountPrimes(limit: int32) -> int32 {
+    var count = 0;
+    for i in 2..=limit {
+        if (IsPrime(i)) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn Main() -> Result<(), WinError> {
+    let c100: int32 = CountPrimes(100);
+    let c1000: int32 = CountPrimes(1000);
+    con.WriteLine(`100 以内有 ${c100} 个素数`);
+    con.WriteLine(`1000 以内有 ${c1000} 个素数`);
+
+    var n = 1;
+    var sum = 0;
+    loop {
+        if (n > 10) { break; }
+        sum += n;
+        n += 1;
+    }
+    con.WriteLine(`1 到 10 的和是 ${sum}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+100 以内有 25 个素数
+1000 以内有 168 个素数
+1 到 10 的和是 55
+\end{code}
+
+\pn{IsPrime} 里有三个提前 \pn{return}，只有最后一行是尾表达式。这种“前面挡掉特殊情况、最后给出正常结果”的结构，是这门语言里最常见的函数写法。
+
+\begin{program}{5-2}
+namespace book.hanoi;
+
+using System.Console as con;
+
+fn Move(n: int32, from: WStr, to: WStr, via: WStr) -> int32 {
+    if (n == 0) { return 0; }
+    var steps = 0;
+    steps += Move(n - 1, from, via, to);
+    con.WriteLine(`把 ${n} 号盘从 ${from} 移到 ${to}`);
+    steps += 1;
+    steps += Move(n - 1, via, to, from);
+    return steps;
+}
+
+fn Main() -> Result<(), WinError> {
+    let total: int32 = Move(3, w"A", w"C", w"B");
+    con.WriteLine(`共 ${total} 步`);
+    return Ok(());
+}
+\end{program}
+
+输出共 7 行移动加一行统计。递归的三行 \pn{Move} 调用，正好对应“搬走上面的、搬自己、把上面的搬回来”。
+
+\begin{warn}[递归参数是值，不是引用]
+每次调用都拿到一份新的参数。\pn{Move(n - 1, …)} 里的 \pn{n} 不会影响外层的 \pn{n}。这听起来理所当然，但如果你从 C 的指针写法转过来，会不自觉地想“传地址改原值”——这门语言没有这种默认行为。
+\end{warn}
+
+\section{作用域与遮蔽}
+
+\begin{code}
+fn Demo() -> int32 {
+    let x: int32 = 1;
+    if (x > 0) {
+        let x: int32 = 2;      // 新的 x，遮蔽外层
+        con.WriteLine(`内层 ${x}`);
+    }
+    return x;                  // 外层仍是 1
+}
+\end{code}
+
+规则很简单：\textbf{花括号决定作用域，内层可以遮蔽外层，外层看不到内层。} 遮蔽不是错误，但容易读错，本书的建议是：内层换个名字。
+
+变量的生命周期到所在块结束为止。第 9 章会看到，资源的释放时机也跟这个规则绑定——所以“把句柄关在最小的块里”既是风格，也是正确性。
+
+\section{参数是按值传的}
+
+所有参数都是按值传：函数拿到的是实参的一份副本（对字符串这类底层带缓冲的类型，是“一份指向同一内容的只读视图”，但语义上仍是值）。
+
+\begin{code}
+fn Bump(n: int32) -> int32 {
+    n + 1
+}
+
+var x = 1;
+let y: int32 = Bump(x);   // x 还是 1，y 是 2
+\end{code}
+
+有一个例外要先知道：\pn{WStr} 变量传给某些底层函数（比如 \pn{diag.trace}）时，调用点要写 \pn{move}。这不是“按引用改值”，而是“把地址借出去看一眼”。第 9 章会把这条规则讲透，现在遇到照写即可。
+
+\section{函数没有“一等公民”身份}
+
+Penumbra 不能把函数当值传递：没有函数指针类型，没有闭包，不能写 \pn{let f = Add;}。需要回调时，走两条路：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \textbf{BCL 的回调}：用 \pn{callback(函数名)} 包一层，交给 WinForms 之类的外部接口（第 12 章）。
+  \item \textbf{接口式的多态}：定义一个带方法的类型，把行为做成对象。这门语言没有虚函数表语法，实际做法是 \pn{switch} 枚举分派，或者用带函数字段的结构体（第 6 章）。
+\end{itemize}
+
+这是刻意的限制：一旦允许闭包捕获可变状态，所有权分析会立刻复杂一个量级。语言选择先把“能证明的东西”做扎实。
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{fn 名字(参数: 类型) -> 返回类型 \{ … \}}，参数类型不能省。
+  \item 尾表达式的值就是返回值；提前返回用 \pn{return}。
+  \item 尾部是“两支都 return 的 if”会得到 \pn{()}，要么让分支给值，要么补 \pn{return}。
+  \item 递归没有尾调用优化；参数按值传，互不影响。
+  \item 没有函数指针与闭包，回调靠 \pn{callback(...)} 或枚举分派。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[函数可以重名吗？]
+不可以。同一个命名空间里函数名唯一，参数类型不同也不行（没有重载）。需要“同名不同参”时，换名字：\pn{ParseInt} 与 \pn{ParseIntOr}。
+
+\item[能不能定义一个函数返回多个值？]
+可以，返回一个结构体。语言没有元组类型，最小的做法是定义一个两字段的结构体，或者返回 \pn{Result}。
+
+\item[递归太深会怎样？]
+栈溢出，进程直接终止，没有异常可以捕获。写递归前先估计深度：树、分治、汉诺塔这类“深度等于层数”的问题安全；对长度不确定的链表做递归就要小心。
+
+\item[为什么参数必须写类型，局部变量却可以推导？]
+参数是函数的契约，读函数的人先看签名；局部变量是实现的细节，读者就在下一行看到初值。语言把“必须写”留给前者。
+\end{qa}
+
+\begin{projects}
+\item 写 \pn{Gcd(a, b)} 与 \pn{Lcm(a, b)}，用欧几里得算法；再写一个程序验证前 20 对数的结果。
+\item 写 \pn{Pow(base, exp)}，用快速幂，要求 \pn{exp} 为 0、负数时也给出合理结果（负数指数返回 0，并写注释说明这是整数语义）。
+\item 写一个函数 \pn{ToBinary(n: int32) -> WStr}，把非负整数转成二进制字符串；再用它打印 1 到 32 的二进制表。
+\item 把程序 5-2 改成“迭代版”汉诺塔：自己维护一个栈（用 \pn{List} 模拟），比较两种写法的可读性与步数。
+\end{projects}
+
+

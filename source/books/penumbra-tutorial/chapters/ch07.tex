@@ -1,0 +1,252 @@
+\chapter{集合：List 与 Dictionary}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用 \pn{List<T>} 完成增删改查与遍历；
+  \item 会用 \pn{Dictionary<K,V>} 做按键查找，并知道它不能直接遍历；
+  \item 明白容器里放的是引用，不是副本；
+  \item 知道什么时候该用列表、什么时候该用字典。
+\end{itemize}
+\end{objectives}
+
+\section{两个容器，一句声明}
+
+\begin{code}
+let xs: List<int32> = List::New();
+let d: Dictionary<WStr, int32> = Dictionary::New();
+\end{code}
+
+两个都是内建泛型类型，不需要 \pn{using}。构造时\textbf{必须能看出元素类型}，所以左侧的标注不能省：\pn{let xs = List::New();} 会报“无法推断”。
+
+容器没有下标语法。\pn{xs[0]} 会报“期望 ;，实际是 [”，要写 \pn{xs.Get(0)}。
+
+\section{List：有序、可重复}
+
+\begin{longtable}{@{}p{5.6cm}p{3.2cm}p{6.4cm}@{}}
+\toprule
+方法 & 返回 & 说明 \\
+\midrule
+\pn{Add(v)} & \pn{()} & 追加到末尾 \\
+\pn{Insert(i, v)} & \pn{()} & 插到位置 i，后面的后移 \\
+\pn{Set(i, v)} & \pn{()} & 改第 i 个 \\
+\pn{Get(i)} & \pn{T} & 取第 i 个，越界是运行期错误 \\
+\pn{Count()} & \pn{int32} & 元素个数 \\
+\pn{IsEmpty()} & \pn{bool} & 是否为空 \\
+\pn{Contains(v)} & \pn{bool} & 线性查找 \\
+\pn{IndexOf(v)} & \pn{int32} & 首次位置，找不到是 \pn{-1} \\
+\pn{RemoveAt(i)} & \pn{()} & 删第 i 个 \\
+\pn{Clear()} & \pn{()} & 清空 \\
+\bottomrule
+\end{longtable}
+
+遍历只能配下标：
+
+\begin{code}
+for i in 0..xs.Count() {
+    let v: int32 = xs.Get(i);
+    con.WriteLine(`${i}: ${v}`);
+}
+\end{code}
+
+\begin{program}{7-1}
+namespace book.list;
+
+using System.Console as con;
+using System.Collections as col;
+
+fn Main() -> Result<(), WinError> {
+    let xs: List<int32> = List::New();
+    xs.Add(5);
+    xs.Add(3);
+    xs.Add(9);
+    xs.Add(3);
+
+    let n: int32 = xs.Count();
+    con.WriteLine(`个数 ${n}，第一个 ${xs.Get(0)}`);
+    con.WriteLineBool(xs.Contains(9));
+
+    xs.Insert(1, 7);
+    xs.Set(0, 1);
+    con.WriteLine(col.JoinInts(xs, w","));
+
+    col.SortInts(xs);
+    con.WriteLine(col.JoinInts(xs, w","));
+
+    let uniq: List<int32> = col.DistinctInts(xs);
+    let total: int32 = col.SumInts(uniq);
+    con.WriteLine(`去重后 ${col.JoinInts(uniq, w",")}，合计 ${total}`);
+
+    xs.RemoveAt(0);
+    con.WriteLine(`删首元素后 ${col.JoinInts(xs, w",")}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+个数 4，第一个 5
+true
+1,7,3,9,3
+1,3,3,7,9
+去重后 1,3,7,9，合计 20
+删首元素后 3,3,7,9
+\end{code}
+
+\pn{System.Collections} 是标准库里的辅助模块，补的是“排序、求和、拼接、去重”这类常用操作。它只处理 \pn{List<int32>} 与 \pn{List<WStr>}，其它元素类型要自己写循环。
+
+\begin{tip}[排序是原地还是返回新表]
+\pn{col.SortInts(xs)} 直接改 \pn{xs}，返回 \pn{()}；\pn{col.DistinctInts(xs)} 不改原表，返回新表。名字里没有规律，用之前看签名。
+\end{tip}
+
+\section{Dictionary：按键找值}
+
+\begin{longtable}{@{}p{6.2cm}p{3.4cm}p{5.6cm}@{}}
+\toprule
+方法 & 返回 & 说明 \\
+\midrule
+\pn{Put(k, v)} / \pn{Add(k, v)} & \pn{()} & 写入；键已存在就覆盖 \\
+\pn{Get(k)} & \pn{Option<V>} & 取；没有就是 \pn{None} \\
+\pn{GetOrDefault(k, d)} & \pn{V} & 取，没有就返回默认值 \\
+\pn{ContainsKey(k)} & \pn{bool} & 键是否存在 \\
+\pn{Remove(k)} & \pn{bool} & 删，返回是否删掉了 \\
+\pn{Count()} & \pn{int32} & 键值对个数 \\
+\pn{Clear()} & \pn{()} & 清空 \\
+\bottomrule
+\end{longtable}
+
+\begin{pitfall}[字典不能遍历]
+\pn{Dictionary} 没有 \pn{Keys()}，也没有迭代器，\pn{for k in d} 不存在。要保持“可遍历的顺序”，就得自己再存一个 \pn{List<K>} 记下插入顺序，或者干脆用“列表 + 线性查找”。这是这门语言当前的短板，别硬找语法。
+\end{pitfall}
+
+\pn{Get} 返回 \pn{Option<V>}，配合 \pn{switch} 拆：
+
+\begin{code}
+let got: Option<int32> = d.Get(w"苹果");
+let n: int32 = switch got {
+    case Some(v): v
+    case None: 0
+};
+\end{code}
+
+\section{容器里放的是引用}
+
+\pn{List<Vec2>} 里的每个元素都是对同一个对象的引用，不是拷贝：
+
+\begin{code}
+let a: Vec2 = Vec2::New(1, 2);
+xs.Add(a);
+a.x = 99;              // 容器里那个也变了
+\end{code}
+
+字符串例外：字符串是值语义，放进容器就是放进去那一刻的内容，之后改原变量不影响容器。线性资源（句柄）不建议放进容器——\pn{Get} 会产生别名，第 9 章的规则会立刻报错。
+
+\begin{program}{7-2}
+namespace book.stock;
+
+using System.Console as con;
+
+[local]
+struct Item {
+    name: WStr,
+    count: int32,
+}
+
+impl Item {
+    fn New(name: WStr, count: int32) -> Item {
+        Item { name = name, count = count }
+    }
+
+    fn Show(self: Item) -> WStr {
+        return `${self.name} x ${self.count}`;
+    }
+}
+
+fn Main() -> Result<(), WinError> {
+    let items: List<Item> = List::New();
+    let index: Dictionary<WStr, int32> = Dictionary::New();
+
+    let names: List<WStr> = List::New();
+    names.Add(w"键盘");
+    names.Add(w"鼠标");
+    names.Add(w"显示器");
+
+    for i in 0..names.Count() {
+        let name: WStr = names.Get(i);
+        items.Add(Item::New(name, 0));
+        index.Put(name, i);
+    }
+
+    AddStock(items, index, w"键盘", 5);
+    AddStock(items, index, w"显示器", 2);
+    AddStock(items, index, w"耳机", 9);
+
+    for i in 0..items.Count() {
+        con.WriteLine(items.Get(i).Show());
+    }
+    return Ok(());
+}
+
+fn AddStock(items: List<Item>, index: Dictionary<WStr, int32>, name: WStr, n: int32) {
+    let pos: Option<int32> = index.Get(name);
+    switch pos {
+        case Some(i): {
+            let it: Item = items.Get(i);
+            it.count += n;
+        }
+        case None: {
+            let it: Item = Item::New(name, n);
+            items.Add(it);
+            index.Put(name, items.Count() - 1);
+        }
+    }
+}
+\end{program}
+
+输出：
+
+\begin{code}
+键盘 x 5
+鼠标 x 0
+显示器 x 2
+耳机 x 9
+\end{code}
+
+这个程序演示了“字典做索引、列表做顺序”的组合：字典负责 O(1) 找到位置，列表负责按插入顺序输出。由于 \pn{Item} 是引用语义，从列表里 \pn{Get} 出来的对象改字段，列表里那份也会变——不需要再 \pn{Set} 回去。
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{List<T>} 与 \pn{Dictionary<K,V>} 都是内建类型，构造时必须能推出元素类型。
+  \item 没有下标语法，用 \pn{Get} / \pn{Set}；遍历配 \pn{0..Count()}。
+  \item 字典只有按键操作，不能遍历；要顺序就自己维护列表。
+  \item 容器存引用：结构体放进去后共享对象，字符串是值语义。
+  \item \pn{SortInts} 原地改，\pn{DistinctInts} 返回新表，用前看签名。
+\end{itemize}
+\end{summary}
+
+
+\begin{warn}[字典不能直接遍历]
+\pn{Dictionary} 没有迭代器，\pn{for (k, v) in m} 这种写法在本版本里编译不过。需要“遍历全部键值”时，标准做法是另存一个 \pn{List<WStr>} 记键：插入时同步 \pn{keys.Add(k)}，遍历时按 \pn{keys.Get(i)} 取键、再 \pn{m.Get(k)} 取值。多维护一个容器，换来的是顺序可控——按插入顺序输出，比哈希顺序更像人写出来的报表。
+\end{warn}
+\begin{qa}
+\item[为什么没有 \pn{for x in xs}？]
+因为区间 \pn{for} 只接受整数区间，容器没有实现迭代协议。语言的取舍是“少一层抽象，少一类隐式调用”，代价是写起来啰嗦。
+
+\item[\pn{Get(i)} 越界会怎样？]
+运行期错误，程序中止。写循环时用 \pn{0..Count()} 就不会越界；从外部来的下标要先判断。
+
+\item[字典的键能是什么类型？]
+标量与字符串最稳。结构体做键需要哈希与相等语义，语言目前没有提供，别用。
+
+\item[两个容器能嵌套吗？]
+能，\pn{List<List<int32>>} 合法。但嵌套会让“谁是所有者”变模糊，第 9 章会看到容器与线性资源混用的限制。
+\end{qa}
+
+\begin{projects}
+\item 用 \pn{List<int32>} 实现一个栈（\pn{Push}/\pn{Pop}/\pn{Peek}），\pn{Pop} 空栈时返回 \pn{Option<int32>}。
+\item 用“列表 + 字典”写一个通讯录：支持添加、按名字查号码、按插入顺序列出全部。删除时注意字典与列表要同时维护。
+\item 给定 \pn{List<int32>}，不用 \pn{col} 模块，自己写 \pn{Sort}、\pn{Distinct}、\pn{Join}，并与标准库结果对比。
+\item 统计一段写死的文本里每个字母出现的次数（只统计 ASCII 字母，忽略大小写）。字典的键用 \pn{WStr}，最后按字母顺序输出。
+\end{projects}
+
+
