@@ -1,0 +1,247 @@
+\chapter{资源、移交与弱引用}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 说清三类值：标量、引用对象、线性资源；
+  \item 会在该写 \pn{move} 的地方写 \pn{move}，并读懂 \pn{PN-L301}；
+  \item 会用 \pn{using} 与句柄管理必须关闭的资源；
+  \item 会用 \pn{weak<T>} 打断引用环，知道升级为什么会失败。
+\end{itemize}
+\end{objectives}
+
+\section{三类值}
+
+这门语言把值分成三类，规则完全不同：
+
+\begin{longtable}{@{}p{3.2cm}p{4.2cm}p{8.4cm}@{}}
+\toprule
+类别 & 例子 & 规则 \\
+\midrule
+标量 & \pn{int32}、\pn{float}、\pn{bool} & 赋值就是复制，随便用 \\
+引用对象 & 结构体、字符串、\pn{List}、\pn{Dictionary} & 引用计数管理；赋值共享对象（字符串是值语义的特例） \\
+线性资源 & \pn{handle<T>}、\pn{Retained<T>}、\pn{Pinned<T>}、\pn{Root<T>}、带 \pn{deinit} 的结构体 & 不能复制，只能移交；离开作用域自动释放 \\
+\bottomrule
+\end{longtable}
+
+前两类你已经用过。这一章讲第三类，以及它带来的两个动作：\pn{move} 与 \pn{weak}。
+
+\section{线性值只能移交}
+
+\begin{code}
+let h: handle<kernel32.File> = io.OpenRead(path)?;
+let k: handle<kernel32.File> = h;        // 错
+\end{code}
+
+编译器会说：
+
+\begin{code}
+error[PN-L301]: 线性值 `h` 被非移交地复制到 `k`
+建议: 写成 `let k = move h;`；或让函数返回新值
+\end{code}
+
+\pn{move} 的意思不是“拷贝一份再删原件”，而是\textbf{把所有权改挂到新名字上}：\pn{let k = move h;} 之后，\pn{h} 这个名字失效，再接 \pn{h} 会报“已移交”。
+
+\begin{code}
+let k: handle<kernel32.File> = move h;
+// 这里再用 h 就是错误
+\end{code}
+
+同样的规则适用于传参：
+
+\begin{code}
+fn Take(h: handle<kernel32.File>) -> int32 { 1 }
+
+let n: int32 = Take(move k);     // 调用点写 move
+\end{code}
+
+\begin{pitfall}[\pn{move} 只对线性值有效]
+\begin{code}
+let a: Vec2 = Vec2::New(1, 2);
+let b: Vec2 = move a;      // 错 `move` 只能作用于线性值
+\end{code}
+普通结构体本来就共享引用，没有“移交”这回事。该写 \pn{Clone} 就写 \pn{Clone}，不要用 \pn{move} 假装复制。
+\end{pitfall}
+
+\section{字符串：值语义，但传参要写 move}
+
+\pn{WStr} 是值语义（写时复制），赋值后两边互不影响。但把它交给\textbf{收地址的底层函数}时，调用点要写 \pn{move}：
+
+\begin{code}
+let line: WStr = w"一行";
+diag.trace(move line);     // 收的是 ptr<WStr>
+con.WriteLine(line);       // 收的是 WStr，不需要 move，且之后还能用
+\end{code}
+
+这不是“把字符串送走”，而是“把地址借出去看一眼”。所以 \pn{move} 之后 \pn{line} 通常仍然可用——这与线性值的 \pn{move} 有本质区别。判断方法：看函数签名收的是 \pn{WStr} 还是 \pn{ptr<WStr>}。前者不用写，后者要写。
+
+\section{using 与句柄}
+
+\begin{code}
+using (let h = io.OpenRead(path)?) {
+    // 用 h
+}
+\end{code}
+
+\pn{using} 有两种写法：带括号的块形式，和单行形式 \pn{using let buf = …;}（作用到当前块结束）。
+
+\begin{warn}[v1.1.1 的实际释放时机]
+文档里写的是“出了花括号自动关闭”，实测不是：句柄要等\textbf{函数返回}才关闭。在同一个函数里 \pn{using} 结束后立刻删文件，会得到错误码 32（共享冲突）。所以：\textbf{要把“释放”与“函数边界”对齐}——把用完就要关的资源包进一个小函数，函数返回即释放。
+\end{warn}
+
+\begin{program}{9-1}
+namespace book.res;
+
+using System.Console as con;
+using System.IO as io;
+
+fn OpenAndClose(path: WStr) -> Result<(), WinError> {
+    using (let h = io.OpenRead(path)?) {
+        con.WriteLine(w"文件已打开，句柄在函数内有效");
+    }
+    return Ok(());
+}
+
+fn Main() -> Result<(), WinError> {
+    let path: WStr = w"res-demo.txt";
+    io.WriteAllText(path, w"hello")?;
+
+    OpenAndClose(path)?;
+    con.WriteLine(w"辅助函数返回，句柄已关闭");
+
+    io.Delete(path)?;
+    con.WriteLine(w"文件已删除");
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+文件已打开，句柄在函数内有效
+辅助函数返回，句柄已关闭
+文件已删除
+\end{code}
+
+把 \pn{OpenAndClose} 的两行合并进 \pn{Main}，删除那一步就会失败。这不是让你记住“handle 很怪”，而是让你形成一个习惯：\textbf{资源的生命周期用函数来切，不要用花括号来切。}
+
+\section{weak：打断环}
+
+两个对象互相强引用，引用计数永远减不到零，这就是环。出路有两条：让一条边变弱，或者显式接受泄漏。
+
+\begin{code}
+[local]
+struct Node {
+    v: int32,
+    next: weak<Node>,
+}
+
+let w: weak<Node> = n.downgrade();
+let got: Option<Node> = w.upgrade();
+\end{code}
+
+三条规则：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 弱引用\textbf{不延长寿命}；对象被回收后，\pn{upgrade()} 得到 \pn{None}。
+  \item 弱引用不能直接访问字段，只能 \pn{upgrade()}；没有 \pn{Clone}，没有别的方法。
+  \item 弱引用内部记“槽位 + 代数”，槽位被复用也不会指向新对象。
+\end{itemize}
+
+\begin{program}{9-2}
+namespace book.weak;
+
+using System.Console as con;
+
+[local]
+struct Node {
+    v: int32,
+    next: weak<Node>,
+}
+
+fn MakeWeak() -> weak<Node> {
+    let n: Node = Node { v = 5, next = null };
+    return n.downgrade();
+}
+
+fn Peek(w: weak<Node>) -> int32 {
+    let got: Option<Node> = w.upgrade();
+    return switch got {
+        case Some(x): x.v
+        case None: -1
+    };
+}
+
+fn Main() -> Result<(), WinError> {
+    let w: weak<Node> = MakeWeak();
+    let v: int32 = Peek(w);
+    con.WriteLine(`升级结果 ${v}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+升级结果 -1
+\end{code}
+
+\pn{MakeWeak} 里的 \pn{n} 在函数返回时被回收，所以外面拿到的是一个“指向已死对象”的弱引用，\pn{upgrade()} 给 \pn{None}。把 \pn{next} 改成 \pn{Node}（强引用）就会变成环，需要用 \pn{[cycle(accepted, "理由")]} 显式登记，否则编译器会拦。
+
+\section{四个标注}
+
+\begin{longtable}{@{}p{3.4cm}p{11.4cm}@{}}
+\toprule
+标注 & 你向编译器承诺什么 \\
+\midrule
+\pn{[local]} & 这个类型的对象只在单线程里用，不做跨线程共享 \\
+\pn{[exclusive]} & 我是唯一持有者，不许出现环 \\
+\pn{[safe]} & 我的整个引用闭包都不许有环 \\
+\pn{[cycle(accepted, "理由")]} & 我知道会成环，理由写在引号里，运行期按“接受泄漏”处理 \\
+\bottomrule
+\end{longtable}
+
+一个都不写会得到 \pn{UM-W001}（“未标注归属语义”）警告。警告不是错误，但它是提醒：编译器没法替你证明任何事，环和泄漏都得你自己兜。
+
+\section{VERDICT 与 ARC-GC 的分工}
+
+这两套东西经常被混着说，其实分工清楚：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \textbf{VERDICT} 在编译期工作：证明独占、发现可能的环、要求标注、决定哪里插入释放。它不跑代码。
+  \item \textbf{ARC-GC} 在运行期工作：引用计数归零就释放；计数不归零的环，交给独立的环收集器按可达性处理。
+\end{itemize}
+
+对写代码的人，结论只有一句：\textbf{你负责说清归属，工具链负责按你说的释放。} 说不清的地方，编译器会让你加标注；加了标注还泄漏，那是你认过的账。
+
+\begin{summary}
+\begin{itemize}
+  \item 线性值（句柄、引用计数对象、带 \pn{deinit} 的结构体）不能复制，只能 \pn{move}。
+  \item \pn{PN-L301} 就是“忘了 move”；赋值与传参都可能触发。
+  \item 字符串是值语义，但交给收地址的函数时要写 \pn{move}，之后通常仍可用。
+  \item \pn{using} 标出作用域，但 v1.1.1 实际在函数返回时释放；用函数切生命周期。
+  \item \pn{weak<T>} 断环，\pn{upgrade()} 返回 \pn{Option<T>}，对象死了就是 \pn{None}。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么不让编译器自动插入 move？]
+因为“谁该活着”是设计决策，不是优化。语言要求你写出来，读代码的人才能看见所有权在哪一刻换了手。
+
+\item[\pn{move} 之后原变量还能用吗？]
+线性值不能，字符串通常能（它只是被借了地址）。判断依据是类型：\pn{handle}、\pn{Retained}、\pn{Pinned}、\pn{Root} 失效；\pn{WStr} 不失效。
+
+\item[环一定要打断吗？]
+不一定。业务上确实需要长期互相引用（比如双向链表、父子回指）时，用 \pn{[cycle(accepted, "理由")]} 登记，让运行期按外部根保留。关键是“显式”，不是“绝对禁止”。
+
+\item[\pn{weak<T>} 能当字段类型，能当参数类型吗？]
+能。它就是个普通类型，只是不能直接读字段。要读就先 \pn{upgrade()}，再判断 \pn{Some/None}。
+\end{qa}
+
+\begin{projects}
+\item 写一个 \pn{FileSlot} 结构体，字段是 \pn{handle<kernel32.File>}，提供 \pn{Open(path)} 静态方法与 \pn{IsOpen()}；在 \pn{deinit} 里打印“槽位关闭”。观察它什么时候打印。
+\item 用 \pn{weak<Node>} 实现一个单向链表，每个节点持有下一个节点的弱引用；写 \pn{Walk} 遍历并在对象死亡后正确停止。
+\item 故意写一段“两个节点互相强引用”的代码，看编译器给什么诊断；再用 \pn{[cycle(accepted, "…")]} 放过它，观察运行期是否泄漏（用日志计数）。
+\item 把第 7 章的库存程序改成“句柄式”：\pn{Item} 持有一个打开的文件句柄，写 \pn{Close()} 与 \pn{deinit}，比较两种释放策略。
+\end{projects}
+
+

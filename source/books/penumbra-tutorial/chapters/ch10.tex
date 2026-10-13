@@ -1,0 +1,162 @@
+\chapter{泛型与单态化}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会写泛型函数与泛型结构体；
+  \item 明白“单态化”意味着每种类型生成一份代码；
+  \item 知道类型实参靠推导，没有 turbofish；
+  \item 记住当前实现的四条限制，不写编译器不接受的泛型。
+\end{itemize}
+\end{objectives}
+
+\section{泛型函数}
+
+\begin{code}
+fn Max<T>(a: T, b: T) -> T {
+    if (a > b) { return a; }
+    return b;
+}
+\end{code}
+
+调用点不写类型实参，编译器从实参推：
+
+\begin{code}
+let a: int32 = Max(3, 9);        // T = int32
+let b: int = Max(3, 9);          // T = int，另生成一份
+\end{code}
+
+同一个 \pn{Max}，两次调用生成两份机器码。这就是\textbf{单态化}（monomorphization）：泛型只存在于源码层，到了运行期，每个具体类型都是独立的普通函数。
+
+\begin{tip}[单态化带来的两个后果]
+好处：没有装箱、没有虚表、没有运行期类型检查，性能与手写两份函数一样。代价：每种类型都占一份代码，十种类型就是十份；而且泛型代码在“还不确定 T 是什么”的阶段能做的事很有限。
+\end{tip}
+
+\section{泛型结构体}
+
+\begin{code}
+struct Box<T> {
+    value: T,
+    tag: int32,
+}
+\end{code}
+
+用的时候写具体类型：
+
+\begin{code}
+let a: Box<int32> = Box { value = 7, tag = 1 };
+let b: Box<WStr> = Box { value = w"hi", tag = 2 };
+let c: Box<Box<int32>> = Box { value = a, tag = 3 };
+\end{code}
+
+嵌套也成立，访问就是逐层点下去：\pn{c.value.value}。
+
+\begin{program}{10-1}
+namespace book.gen;
+
+using System.Console as con;
+
+fn Max<T>(a: T, b: T) -> T {
+    if (a > b) { return a; }
+    return b;
+}
+
+struct Box<T> {
+    value: T,
+    tag: int32,
+}
+
+fn Unbox(b: Box<int32>) -> int32 {
+    return b.value;
+}
+
+fn Main() -> Result<(), WinError> {
+    let a: int32 = Max(3, 9);
+    let b: int = Max(3, 9);
+    con.WriteLine(`int32=${a} int=${b}`);
+
+    let box: Box<int32> = Box { value = 7, tag = 1 };
+    let v: int32 = Unbox(box);
+    con.WriteLine(`unbox=${v}`);
+
+    let inner: Box<int32> = Box { value = 5, tag = 2 };
+    let outer: Box<Box<int32>> = Box { value = inner, tag = 3 };
+    con.WriteLine(`nested=${outer.value.value}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+int32=9 int=9
+unbox=7
+nested=5
+\end{code}
+
+注意 \pn{Unbox} 的参数写的是 \pn{Box<int32>}，不是 \pn{Box<T>}。这不是偷懒，是当前实现的限制：\textbf{泛型函数的形参只对“裸类型参数”可靠}，写成 \pn{fn TagOf<T>(b: Box<T>)} 会推不出 \pn{T}，报“参数类型 Box<T> 与实参类型 Box\$int32 不匹配”。需要处理具体容器时，就写具体类型。
+
+\section{四条限制}
+
+\begin{longtable}{@{}p{6.6cm}p{8.2cm}@{}}
+\toprule
+限制 & 说明 \\
+\midrule
+\pn{impl} 方法不能带泛型参数 & 泛型类型的实例方法要针对具体类型写 \\
+不支持泛型 \pn{enum} & 枚举不能带类型参数 \\
+泛型结构体的 \pn{deinit} 不展开 & 别把清理逻辑放进泛型类型的析构 \\
+没有 turbofish & \pn{Max::<int32>(…)} 不存在，类型只能靠实参推 \\
+\bottomrule
+\end{longtable}
+
+\begin{pitfall}[容器直接当泛型实参]
+\begin{code}
+let xs: List<int32> = List::New();
+// Max(xs, xs) 推不出 T，因为容器字面量没有具体类型
+\end{code}
+先把容器绑到有标注的变量，再传；或者干脆别对容器做泛型，写一个具体函数。
+\end{pitfall}
+
+\section{容器就是泛型}
+
+\pn{List<T>} 与 \pn{Dictionary<K,V>} 不是特殊语法，它们就是内建泛型类型的实例。理解了单态化，你就能解释两件事：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 为什么 \pn{List::New()} 必须能从左侧推出元素类型——因为要决定实例化哪一份代码。
+  \item 为什么 \pn{List<int32>} 与 \pn{List<int>} 是两个不同的容器类型，不能互相赋值——它们是两份不同的代码。
+\end{itemize}
+
+\begin{summary}
+\begin{itemize}
+  \item 泛型函数与泛型结构体都支持，类型实参靠推导。
+  \item 单态化：每个具体类型生成一份代码，运行期没有泛型。
+  \item 泛型形参只对裸 \pn{T} 可靠；\pn{Box<T>} 这种要写具体类型。
+  \item 没有 turbofish、没有泛型枚举、\pn{impl} 不支持泛型参数。
+\end{itemize}
+\end{summary}
+
+
+\begin{warn}[单态化的三个可见后果]
+第一，编译产物的体积随“用到的类型组合数”增长，而不是随源码行数增长；同一个泛型函数被 \pn{int32} 与 \pn{WStr} 各用一次，镜像里就有两份机器码。第二，泛型体里任何“对 \pn{T} 做具体操作”的写法，只有在真的用某个类型实例化时才会暴露错误，\pn{pnb check} 单看定义是查不出来的。第三，调试器里看到的函数名带类型后缀，栈回溯会比普通函数长一截。理解了这三点，就不会把“泛型没报错”误当成“泛型写对了”。
+\end{warn}
+\begin{qa}
+\item[泛型会不会让编译变慢？]
+会，而且是线性增长：类型越多，生成的代码越多。这也是“单态化”的代价，换来的是运行期零开销。
+
+\item[能不能给 \pn{T} 加约束，比如“必须能比较”？]
+不能。没有 \pn{where T : …}，泛型体里对 \pn{T} 能做的事由编译器按“用到才检查”处理。需要约束时，写具体类型的重载函数。
+
+\item[\pn{Box<int32>} 与 \pn{Box<int>} 能互转吗？]
+不能。它们是两个实例，字段宽度都不同。要转就逐字段构造新对象。
+
+\item[为什么 \pn{Unbox} 不写成泛型？]
+因为写不成。当前实现里 \pn{Box<T>} 作为形参类型推不出 \pn{T}，只能针对具体类型写。这是 v1.1.1 的真实边界，不是教学简化。
+\end{qa}
+
+\begin{projects}
+\item 写 \pn{Min<T>} 与 \pn{Clamp<T>}（三个参数），验证 \pn{int32} 与 \pn{float} 两种实例。
+\item 定义 \pn{Pair<A, B>}，写两个具体函数分别取 \pn{first} 与 \pn{second}，验证 \pn{Pair<int32, WStr>}。
+\item 用 \pn{Box<T>} 实现一个“带标签的值”，再写 \pn{Relabel} 函数（具体类型），把标签加一。
+\item 实验：把 \pn{fn Unbox(b: Box<int32>)} 改成 \pn{fn Unbox<T>(b: Box<T>)}，记录编译器报什么，把错误信息与结论写进注释。
+\end{projects}
+
+

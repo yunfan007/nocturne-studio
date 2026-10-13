@@ -1,0 +1,292 @@
+\chapter{错误与可选值}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用 \pn{Result<T,E>} 表示“可能失败”，用 \pn{?} 把失败往上抛；
+  \item 会用 \pn{Option<T>} 表示“可能没有”，不再用魔法值表示空；
+  \item 能定义自己的错误结构体，并知道 \pn{?} 的类型要求；
+  \item 会用 \pn{try} / \pn{catch} / \pn{finally} 处理运行期错误，并知道当前实现的边界。
+\end{itemize}
+\end{objectives}
+
+\section{两种“不顺利”}
+
+一门语言至少要说清两种“没有正常结果”：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \textbf{失败}：本来该成功，但出了错（文件不存在、解析失败）。用 \pn{Result<T, E>}。
+  \item \textbf{没有}：查了，确实没有（字典里没这个键）。用 \pn{Option<T>}。
+\end{itemize}
+
+两者都是普通的枚举值，不是异常，不需要 \pn{catch} 就能处理。异常只留给“运行期真的出事了”的场合。
+
+\section{Result：成功或失败}
+
+\begin{code}
+fn OpenIt(path: WStr) -> Result<(), WinError> {
+    if (path.Length() == 0) {
+        return Err(WinError { code = 87 });
+    }
+    return Ok(());
+}
+\end{code}
+
+\pn{Result<成功类型, 错误类型>}，成功写 \pn{Ok(值)}，失败写 \pn{Err(错误)}。什么都不返回时成功类型写 \pn{()}。
+
+调用点有三种处理方式，按“是否想当场处理”选：
+
+\begin{code}
+// 一、往上抛：失败就直接从当前函数返回 Err
+OpenIt(w"a.txt")?;
+
+// 二、当场分支
+let r: Result<(), WinError> = OpenIt(w"a.txt");
+switch r {
+    case Ok(_): con.WriteLine(w"打开成功")
+    case Err(e): con.WriteLine(`错误码 ${e.code}`)
+}
+
+// 三、只关心成功值
+let code: int32 = GetCode(w"a.txt")?;
+\end{code}
+
+\pn{?} 有三条规则：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item 只能出现在返回 \pn{Result} 或 \pn{Option} 的函数里。
+  \item 成功类型是 \pn{()} 时，它只能单独成句：\pn{DoIt(p)?;}，不能赋值。
+  \item 当前函数的错误类型必须能接住被抛上来的错误类型，否则编译不过。
+\end{enumerate}
+
+\begin{pitfall}[\pn{return 0;} 出现在 Result 函数里]
+\begin{code}
+fn F() -> Result<(), WinError> {
+    return 0;      // 错 return 的类型是 int32，函数返回 Result<…>
+}
+\end{code}
+返回类型必须对得上：要么 \pn{return Ok(());}，要么 \pn{return Err(…);}。
+\end{pitfall}
+
+\section{Option：有或没有}
+
+\begin{code}
+let a: Option<int32> = None;
+let b: Option<int32> = Some(3);
+\end{code}
+
+\pn{Some(3)} 这种带值的形式必须能从上下文推出类型，所以左侧的标注不能省。取值同样用 \pn{switch}：
+
+\begin{code}
+let n: int32 = switch b {
+    case Some(v): v
+    case None: -1
+};
+\end{code}
+
+在返回 \pn{Option} 的函数里，\pn{?} 也能用：拿到 \pn{Some} 就继续，拿到 \pn{None} 就返回 \pn{None}。
+
+\section{自己的错误类型}
+
+错误类型不必须是 \pn{WinError}，任何结构体都行：
+
+\begin{code}
+[local]
+struct MyErr {
+    code: int32,
+    msg: WStr,
+}
+
+fn Check(n: int32) -> Result<int32, MyErr> {
+    if (n < 0) {
+        return Err(MyErr { code = 1, msg = w"负数" });
+    }
+    return Ok(n * 2);
+}
+\end{code}
+
+这样做的代价是：调用链上每一层都得用同一种错误类型，或者手动转换。实际项目的常见做法是“内部用具体错误，边界统一转成 \pn{WinError}”。
+
+\begin{program}{8-1}
+namespace book.err;
+
+using System.Console as con;
+using System.Text as txt;
+using penumbra.diag as diag;
+
+fn ParsePositive(text: WStr) -> Result<int32, WinError> {
+    let v: int32 = txt.ParseInt(text)?;
+    if (v <= 0) {
+        return Err(WinError { code = 87 });
+    }
+    return Ok(v);
+}
+
+fn Find(xs: List<int32>, target: int32) -> Option<int32> {
+    for i in 0..xs.Count() {
+        if (xs.Get(i) == target) {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+fn Main() -> Result<(), WinError> {
+    let a: int32 = ParsePositive(w"42")?;
+    con.WriteLine(`解析成功 ${a}`);
+
+    let xs: List<int32> = List::New();
+    xs.Add(10);
+    xs.Add(20);
+    xs.Add(30);
+    let pos: Option<int32> = Find(xs, 20);
+    let text: WStr = switch pos {
+        case Some(i): `位置 ${i}`
+        case None: w"没找到"
+    };
+    con.WriteLine(text);
+
+    let r: Result<int32, WinError> = ParsePositive(w"-1");
+    switch r {
+        case Ok(v): con.WriteLine(`不该到这里 ${v}`)
+        case Err(e): con.WriteLine(`预期失败，错误码 ${e.code}`)
+    }
+
+    let g: Result<int32, Fault> = guard {
+        diag.fault(2);
+        7
+    };
+    switch g {
+        case Ok(v): con.WriteLine(`guard 成功 ${v}`)
+        case Err(_): con.WriteLine(w"guard 失败")
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+解析成功 42
+位置 1
+预期失败，错误码 87
+guard 失败
+\end{code}
+
+\pn{guard \{ … \}} 的类型恒为 \pn{Result<T, Fault>}：块正常跑完就是 \pn{Ok(块的值)}，中途 \pn{diag.fault(…)} 就走失败路径。块里不能写 \pn{return}。日常业务代码基本用不到它，知道形状即可。
+
+\section{try / catch / finally}
+
+\begin{code}
+try {
+    let v: int32 = Risky(w"abc")?;
+    con.WriteLine(`拿到 ${v}`);
+} catch (e) {
+    con.WriteLine(`出错码 ${e.code}`);
+} finally {
+    con.WriteLine(w"无论如何都执行");
+}
+\end{code}
+
+三条规则：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item \pn{catch} 后面的变量类型固定是 \pn{WinError}，\pn{code} 就是错误码。
+  \item \pn{finally} 可以省略；写了就一定在离开这段代码时执行（正常路径与 \pn{catch} 路径）。
+  \item \pn{?} 抛出的错误会被同一层 \pn{try} 接住，这是它和“直接 \pn{return Err}”的区别。
+\end{enumerate}
+
+\begin{warn}[v1.1.1 的已知边界：\pn{return} 会跳过 \pn{finally}]
+实测：在 \pn{try} 块里直接 \pn{return}，\pn{finally} 不会执行。所以不要把“关文件、放锁”这类清理工作押在 \pn{finally} 上。可靠的做法是第 9 章的 \pn{using} 与句柄，或者 \pn{deinit}。\pn{finally} 适合“走完流程后记一笔日志”这类可容忍缺失的动作。
+\end{warn}
+
+\begin{program}{8-2}
+namespace book.fin;
+
+using System.Console as con;
+
+fn DoWork(fail: bool) -> Result<int32, WinError> {
+    let result: Result<int32, WinError> = Ok(0);
+    try {
+        if (fail) {
+            result = Err(WinError { code = 5 });
+        } else {
+            result = Ok(1);
+        }
+    } finally {
+        con.WriteLine(w"清理");
+    }
+    return result;
+}
+
+fn Main() -> Result<(), WinError> {
+    let a: Result<int32, WinError> = DoWork(false);
+    switch a {
+        case Ok(v): con.WriteLine(`成功 ${v}`)
+        case Err(e): con.WriteLine(`失败 ${e.code}`)
+    }
+
+    let b: Result<int32, WinError> = DoWork(true);
+    switch b {
+        case Ok(v): con.WriteLine(`成功 ${v}`)
+        case Err(e): con.WriteLine(`失败 ${e.code}`)
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+清理
+成功 1
+清理
+失败 5
+\end{code}
+
+注意 \pn{result} 是用 \pn{let} 声明的，后面照样能赋值。\pn{let} 与“不可变”不是一回事：它只要求写出类型，不限制重新赋值。
+
+\section{三种处理方式怎么选}
+
+\begin{longtable}{@{}p{4.2cm}p{4.6cm}p{6.4cm}@{}}
+\toprule
+场合 & 写法 & 理由 \\
+\midrule
+错误对上层有意义 & \pn{?} & 让调用者决定怎么办，自己不加戏 \\
+当场能给出替代值 & \pn{switch} + \pn{Ok/Err} & 读者一眼看到两条路 \\
+只是记录一下 & \pn{catch} + 日志 & 不打断主流程 \\
+绝对不该发生 & 不处理，让它中止 & 掩盖比崩溃更贵 \\
+\bottomrule
+\end{longtable}
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{Result<T,E>} 表示失败，\pn{Option<T>} 表示没有；两者都是普通值。
+  \item \pn{?} 只能在返回 \pn{Result}/\pn{Option} 的函数里用，成功类型为 \pn{()} 时单独成句。
+  \item 错误类型可以自定义；跨层时要统一或手动转换。
+  \item \pn{try} 能接住 \pn{?} 抛出的错误；当前实现里 \pn{return} 会跳过 \pn{finally}。
+  \item \pn{guard} 产出 \pn{Result<T, Fault>}，日常少用。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[\pn{Option} 和“空字符串 / 0 / null”有什么区别？]
+类型上就区分开了：\pn{Option<int32>} 不可能是“恰好等于 0 的缺失值”，编译器逼你处理 \pn{None} 分支。魔法值做不到这一点。
+
+\item[能不能用异常代替 \pn{Result}？]
+技术上可以抛，但异常会打断“函数签名说清它能怎么失败”的契约。这门语言的风格是：可预期的失败用 \pn{Result}，不可预期的运行期错误才用异常。
+
+\item[\pn{catch} 能捕获哪些错误？]
+当前只能捕获 \pn{WinError}（运行期错误与 \pn{?} 传播上来的错误）。自己 \pn{return Err(MyErr)} 不是抛出，不会被 \pn{catch} 接住。
+
+\item[为什么 \pn{finally} 在 \pn{return} 时不执行？]
+这是 v1.1.1 的实现缺陷，不是设计意图。写代码时按“它可能不执行”来假设，就不会被坑。
+\end{qa}
+
+\begin{projects}
+\item 写 \pn{ParseRange(text, min, max)}：把字符串解析成整数并检查范围，返回 \pn{Result<int32, WinError>}。再用 \pn{?} 串起三个输入，任意一个失败就整体失败。
+\item 写一个 \pn{SafeDiv(a, b) -> Result<int32, WinError>}，除数为 0 时返回错误码 87；再用 \pn{switch} 打印三种结果：正常、除零、负数。
+\item 用 \pn{Option} 重写第 7 章的通讯录查找，要求“查不到”不再返回空字符串。
+\item 对比实验：在 \pn{try} 里分别用 \pn{return} 与 \pn{?} 离开，记录 \pn{finally} 是否执行，把结果写进注释——这就是本书那条“已知边界”的来源。
+\end{projects}
+
+

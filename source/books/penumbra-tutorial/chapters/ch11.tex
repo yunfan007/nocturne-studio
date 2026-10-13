@@ -1,0 +1,191 @@
+\chapter{异步任务}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用 \pn{async fn} 定义任务，用 \pn{await} 取结果；
+  \item 理解单线程协作式调度：为什么输出顺序是确定的；
+  \item 会区分 \pn{Task.Delay} 与 \pn{await … within …}；
+  \item 知道任务在什么时候开始跑、什么时候被取消、根任务结束时会发生什么。
+\end{itemize}
+\end{objectives}
+
+\section{一个线程，一条队列}
+
+Penumbra 的异步不是“多线程”，而是\textbf{单线程协作式调度}：所有任务排成一条就绪队列，一个线程轮流跑，任务只在 \pn{await} 处让出。
+
+这个设计带来三个直接后果：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 没有数据竞争，不需要锁；
+  \item 执行顺序完全确定，同样的程序每次输出一样；
+  \item CPU 密集型任务不会因为异步而变快——它还是在同一个线程里算。
+\end{itemize}
+
+\section{定义与派生}
+
+\begin{code}
+async fn Job(tag: int32, ms: int32) -> int32 {
+    con.WriteLine(`任务 ${tag} 开始`);
+    await Task.Delay(ms);
+    con.WriteLine(`任务 ${tag} 结束`);
+    return tag * 10;
+}
+\end{code}
+
+\pn{async fn} 声明的返回类型写的是“任务完成后得到什么”，调用点拿到的却是 \pn{Task<T>}：
+
+\begin{code}
+let a: Task<int32> = Job(1, 20);   // 只造任务，函数体不执行
+let x: int32 = await a;            // 这时才跑，并等它完成
+\end{code}
+
+\begin{program}{11-1}
+namespace book.async;
+
+using System.Console as con;
+
+async fn Job(tag: int32, ms: int32) -> int32 {
+    con.WriteLine(`任务 ${tag} 开始`);
+    await Task.Delay(ms);
+    con.WriteLine(`任务 ${tag} 结束`);
+    return tag * 10;
+}
+
+fn Main() -> Result<(), WinError> {
+    let a: Task<int32> = Job(1, 20);
+    let b: Task<int32> = Job(2, 10);
+    con.WriteLine(w"两个任务都已派生，函数体还没跑");
+
+    let x: int32 = await a;
+    con.WriteLine(`a=${x}`);
+    let y: int32 = await b;
+    con.WriteLine(`b=${y}`);
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+两个任务都已派生，函数体还没跑
+任务 1 开始
+任务 2 开始
+任务 2 结束
+任务 1 结束
+a=10
+b=20
+\end{code}
+
+这四行值得逐行读：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.2em]
+  \item 派生两个任务后，什么也没发生——\pn{Job} 的函数体一行都没跑。
+  \item \pn{await a} 让主任务挂起，调度器开始跑任务 1，它打印“开始”后睡 20 毫秒。
+  \item 调度器接着跑任务 2，它打印“开始”后睡 10 毫秒。
+  \item 10 毫秒到了，任务 2 先醒，打印“结束”；再过 10 毫秒任务 1 结束。
+\end{enumerate}
+
+所以顺序不是“先派生先完成”，而是“谁先到点谁先继续”。这正是协作式调度的可预测之处。
+
+\section{两个“等待”，方向相反}
+
+\begin{longtable}{@{}p{5.4cm}p{2.8cm}p{7.0cm}@{}}
+\toprule
+写法 & 返回 & 谁等谁 \\
+\midrule
+\pn{await Task.Delay(200)} & \pn{()} & 当前任务等时间；到点继续，其它任务照跑 \\
+\pn{await t within 200} & \pn{Result<T, WinError>} & 当前任务等 \pn{t}；超时 \pn{Err(258)}，被取消 \pn{Err(1223)} \\
+\bottomrule
+\end{longtable}
+
+\pn{Task.Delay} 不是把线程睡死：调度器只在“没有就绪任务”时才真的等，到点把那个任务以 \pn{()} 唤醒。
+
+\begin{program}{11-2}
+namespace book.cancel;
+
+using System.Console as con;
+
+async fn Slow() -> int32 {
+    await Task.Delay(50);
+    return 1;
+}
+
+fn Main() -> Result<(), WinError> {
+    let t: Task<int32> = Slow();
+    cancel t;
+    let r: Result<int32, WinError> = await t within 10;
+    switch r {
+        case Ok(v): con.WriteLine(`不该成功 ${v}`)
+        case Err(e): con.WriteLine(`取消后拿到码 ${e.code}`)
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+取消后拿到码 1223
+\end{code}
+
+1223 是 \pn{ERROR\_CANCELLED}。\pn{cancel t} 只是打标记，真正生效在任务下一次 \pn{await} 处——所以一个“不让出”的纯计算任务取消不掉，这是协作式调度的固有边界。
+
+\section{根任务结束，一切结束}
+
+\pn{Main} 是根任务。它一返回，调度器就停，没跑完的任务全部丢弃。运行器会打印一行提醒：
+
+\begin{code}
+警告：程序结束时仍有 1 个任务未结束（疑似泄漏）：func…#6
+\end{code}
+
+看到这一行，说明你有任务被派生后没人 \pn{await}。两种处理：要么 \pn{await} 它，要么确认它就该被丢掉（比如“发了就不管”的日志任务），并接受这条警告。
+
+\begin{warn}[析构里不能 await]
+\pn{deinit} 与析构路径必须同步完成，写 \pn{await} 会直接报错。需要异步清理时，提供显式的 \pn{Close()} 并在还活着的时候调用。
+\end{warn}
+
+\section{什么时候值得用异步}
+
+\begin{longtable}{@{}p{6.2cm}p{8.6cm}@{}}
+\toprule
+场景 & 建议 \\
+\midrule
+等 I/O（文件、网络、定时器） & 适合。等待期间别的任务能跑 \\
+一堆互不依赖的等待 & 适合。派生多个任务再逐个 \pn{await}，总耗时接近最慢那个 \\
+纯 CPU 计算 & 不适合。单线程，不会更快，只多一层调度开销 \\
+需要真并行 & 当前不提供。没有线程池，也没有 \pn{spawn} 到多核的语法 \\
+\bottomrule
+\end{longtable}
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{async fn} 调用点得到 \pn{Task<T>}，函数体在第一次 \pn{await} 时才真正开始跑。
+  \item 调度是单线程协作式 FIFO，只在 \pn{await} 与 \pn{return} 处切换。
+  \item \pn{Task.Delay} 是“自己等时间”，\pn{within} 是“等别人但最多多久”。
+  \item \pn{cancel} 只是打标记，任务要到下一个 \pn{await} 才停。
+  \item 根任务结束即停，未完成任务会得到一行泄漏警告。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[重复 \pn{await} 同一个任务会怎样？]
+拿到同一份结果，不会重跑。结果存在任务记录里，取用不消耗。
+
+\item[两个任务真的“同时”在等吗？]
+是。它们都在等，但只有一个线程；时间到了谁先醒，取决于谁先到点。所以是“并发”而不是“并行”。
+
+\item[能不能在任务里再派生任务？]
+能，但根任务结束时它们一起没。嵌套派生的生命周期要自己用 \pn{await} 收口。
+
+\item[\pn{within} 超时后，被等的任务会怎样？]
+它不会被自动取消，只是你不再等它。要它停下，得显式 \pn{cancel}。这也是为什么会看到“仍有任务未结束”的警告。
+\end{qa}
+
+\begin{projects}
+\item 派生三个不同延时的任务，让它们按“10、20、30 毫秒”的顺序完成，打印每个任务的开始与结束，验证输出顺序。
+\item 写一个“超时重试”：对一个会睡 50 毫秒的任务用 \pn{within 20} 等两次，都失败就打印“放弃”。
+\item 用异步模拟下载：三个任务各自 \pn{Task.Delay} 不同时间后返回字节数，主任务汇总总量。比较“串行 await”与“先派生再 await”的总耗时（用 \pn{System.Time} 取毫秒）。
+\item 故意不 \pn{await} 一个任务，观察运行器的泄漏警告，再补上 \pn{await} 看它消失。
+\end{projects}
+
+
