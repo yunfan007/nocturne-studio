@@ -1,0 +1,259 @@
+\chapter{调用 Windows 与标准库}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会声明一个 DLL 函数，并让签名与 ABI 类型对齐；
+  \item 会用 \pn{System.IO} 读写文件，用 \pn{System.Text} 处理数字与文本；
+  \item 会发一个 HTTP 请求；
+  \item 会搭一个最小的 WinForms 窗口。
+\end{itemize}
+\end{objectives}
+
+\section{声明一个外部函数}
+
+Penumbra 不直接“调 C”，而是先写一份声明，再由编译器生成真正的调用。声明长这样：
+
+\begin{code}
+[DLL="user32.dll"]
+int32 GetSystemMetrics(int32 index) {
+    index: int32;
+    return: int32;
+}
+\end{code}
+
+四行结构：
+
+\begin{longtable}{@{}p{6.0cm}p{8.8cm}@{}}
+\toprule
+部分 & 作用 \\
+\midrule
+\pn{[DLL="user32.dll"]} & 去哪个 DLL 找 \\
+\pn{int32 GetSystemMetrics(int32 index)} & 签名，注意是“类型 名字”的顺序 \\
+\pn{\{ index: int32; \}} & 转换块：参数落到哪种 ABI 类型 \\
+\pn{return: int32;} & 返回值落到哪种 ABI 类型 \\
+\bottomrule
+\end{longtable}
+
+声明后面不要写分号，直接跟转换块。
+
+\begin{pitfall}[签名类型必须与 ABI 类型一致]
+\begin{code}
+int GetSystemMetrics(int index) {
+    index: int32;        // 错 参数 `index` 的签名类型 `int` 与声明的 ABI 类型 `int32` 对不上
+}
+\end{code}
+\pn{int} 在 Penumbra 里是 64 位，而 \pn{GetSystemMetrics} 收 32 位。写成 \pn{int32 GetSystemMetrics(int32 index)} 就对了。这条规则看着啰嗦，实际是在替你挡住“64 位指针被截成 32 位”这类灾难。
+\end{pitfall}
+
+\pn{[DllImport("…")]} 那套写法已经删除，写了会直接报错。
+
+\begin{program}{12-1}
+namespace book.win32;
+
+using System.Console as con;
+
+[DLL="user32.dll"]
+int32 GetSystemMetrics(int32 index) {
+    index: int32;
+    return: int32;
+}
+
+[DLL="kernel32.dll"]
+uint32 GetFileAttributesW(WStr path) {
+    path: lpcwstr;
+    return: uint32;
+}
+
+fn Main() -> Result<(), WinError> {
+    let w: int32 = GetSystemMetrics(0);
+    let h: int32 = GetSystemMetrics(1);
+    con.WriteLine(`屏幕 ${w} x ${h}`);
+
+    let attrs: uint32 = GetFileAttributesW(w".");
+    con.WriteLine(`当前目录的属性位 ${attrs}`);
+    return Ok(());
+}
+\end{program}
+
+输出（数字随机器变化）：
+
+\begin{code}
+屏幕 2048 x 1152
+当前目录的属性位 16
+\end{code}
+
+属性位 16 是 \pn{FILE\_ATTRIBUTE\_DIRECTORY}，说明“当前目录”确实是个目录。这种“用一个整数编码多种含义”的接口，正是 Win32 的日常；转换块让你不必在每个调用点重复写类型转换。
+
+\section{文件：四个函数就够}
+
+\begin{longtable}{@{}p{7.0cm}p{7.6cm}@{}}
+\toprule
+函数 & 说明 \\
+\midrule
+\pn{WriteAllText(path, content)} & 覆盖写，UTF-8 \\
+\pn{ReadAllText(path)} & 按 UTF-8 读成 \pn{WStr} \\
+\pn{AppendAllText(path, content)} & 追加，文件不存在就创建 \\
+\pn{Delete(path)} / \pn{FileExists(path)} & 删 / 判断 \\
+\bottomrule
+\end{longtable}
+
+四个都返回 \pn{Result<…, WinError>}（\pn{FileExists} 返回 \pn{bool}），所以能直接配 \pn{?}。
+
+\begin{program}{12-2}
+namespace book.file;
+
+using System.Console as con;
+using System.IO as io;
+using System.Text as txt;
+
+fn Main() -> Result<(), WinError> {
+    let path: WStr = w"notes.txt";
+    io.WriteAllText(path, w"第一行\n第二行\n")?;
+    io.AppendAllText(path, w"第三行\n")?;
+
+    let content: WStr = io.ReadAllText(path)?;
+    let size: uint = io.GetFileSize(path)?;
+    let chars: int32 = content.Length();
+    con.WriteLine(`读到 ${chars} 个码元，文件 ${size} 字节`);
+    con.WriteLine(move content);
+
+    let ok: bool = io.FileExists(path);
+    con.WriteLineBool(ok);
+    io.Delete(path)?;
+
+    let gone: bool = io.FileExists(path);
+    con.WriteLineBool(gone);
+
+    let r: Result<int32, WinError> = txt.ParseInt(w"not-a-number");
+    switch r {
+        case Ok(v): con.WriteLine(`解析成 ${v}`)
+        case Err(e): con.WriteLine(`解析失败，码 ${e.code}`)
+    }
+    return Ok(());
+}
+\end{program}
+
+输出：
+
+\begin{code}
+读到 12 个码元，文件 30 字节
+第一行
+第二行
+第三行
+true
+false
+解析失败，码 87
+\end{code}
+
+码元数 12 与字节数 30 的差别，就是 UTF-16 与 UTF-8 的差别：九个汉字每个码元算 1、但在 UTF-8 里占 3 字节；三个换行各占 1 字节。
+
+\section{文本、时间与网络}
+
+\pn{System.Text} 提供 \pn{FromInt}、\pn{Length}、\pn{Concat}、\pn{ParseInt}；\pn{System.Time} 提供取当前时间与格式化；\pn{System.Net} 把 WinHTTP 包成一个调用：
+
+\begin{code}
+using System.Net as net;
+
+let body: WStr = net.HttpClient::GetUrl(w"https://example.com")?;
+con.WriteLine(`收到 ${body.Length()} 个码元`);
+\end{code}
+
+带基址的客户端适合连续请求同一个站点：
+
+\begin{code}
+let client: net.HttpClient = net.HttpClient::Create(w"https://example.com");
+let a: WStr = client.Get(w"/index.html")?;
+let b: WStr = client.Get(w"/about.html")?;
+\end{code}
+
+HTTPS 走的是同样的接口，不需要自己处理证书与句柄。
+
+\section{一个最小窗口}
+
+\begin{program}{12-3}
+namespace book.gui;
+
+using System.Console as con;
+using System.Windows.Forms as wf;
+
+void OnClick(int32 sender, int32 notify) {
+    con.WriteLine(w"按钮被点击");
+}
+
+fn Main() -> Result<(), WinError> {
+    let form: System.Windows.Forms.Form = wf.Form::New(w"Penumbra 窗口", 480, 320);
+    form.CenterScreen();
+
+    let label: System.Windows.Forms.Control = form.AddLabel(w"lbl", w"你好，窗口", 24, 24, 200, 24);
+    label.SetText(w"你好，窗口");
+
+    let button: System.Windows.Forms.Control = form.AddButton(w"btn", w"点我", 24, 64, 120, 32);
+    button.OnClick(callback(OnClick));
+
+    con.WriteLine(w"控件已就绪");
+    return form.Run();
+}
+\end{program}
+
+这段代码 \pn{pnb check} 通过，运行会真的弹出窗口并阻塞在 \pn{form.Run()}，直到关窗。三个要点：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 所有控件都通过 \pn{form.AddXxx} 创建，返回 \pn{Control}，用统一的方法设置属性。
+  \item 事件用 \pn{callback(函数名)} 包装；回调函数的签名是 \pn{(int32, int32)}，两个参数是 sender 与通知码。
+  \item \pn{form.Run()} 返回 \pn{Result<(), WinError>}，直接作为 \pn{Main} 的返回值。
+\end{itemize}
+
+\begin{tip}[控件多的时候怎么办]
+一行一个 \pn{AddXxx} 会很快变得难读。实际项目里按“区域”拆函数：\pn{BuildHeader(form)}、\pn{BuildBody(form)}、\pn{BuildFooter(form)}，每个函数只负责一块。第 14 章的项目就是这么组织的。
+\end{tip}
+
+\section{内联 C++：最后手段}
+
+需要位运算、需要复用一段现成 C 代码时，可以写一个受限的 C++ 子集：
+
+\begin{code}
+[Unsafe(CPP)] {
+    int bits(int v) { return (v & 3) | (v >> 2); }
+}
+\end{code}
+
+前提是项目里开了 \pn{allow\_unsafe = true}，或命令行加 \pn{--allow-unsafe}。块里的代码会被降级成 Penumbra 的语法树，走同样的检查与代码生成，因此只支持标量子集：没有指针、没有类、没有模板、没有标准库。
+
+\begin{warn}[不要把它当逃生舱]
+内联 C++ 只解决“表达式层面缺个运算符”，不解决“我要用一整个 C++ 库”。后者应当写声明调 DLL，或者单独编译成库再用 \pn{[DLL=…]} 接进来。
+\end{warn}
+
+\begin{summary}
+\begin{itemize}
+  \item DLL 声明 = 属性 + “类型 名字”的签名 + 转换块，签名类型必须与 ABI 类型一致。
+  \item 文件读写就四个函数，全部返回 \pn{Result}，直接配 \pn{?}。
+  \item 宽字符与 UTF-8 的字节数不同，\pn{Length()} 数的是码元。
+  \item HTTP 一行调用；WinForms 用 \pn{AddXxx} 建控件、\pn{callback} 接事件。
+  \item 内联 C++ 只做标量表达式，不是通用逃生舱。
+\end{itemize}
+\end{summary}
+
+\begin{qa}
+\item[为什么属性名是大写的 \pn{DLL}？]
+因为它是约定的投影属性，不是普通装饰器。写成 \pn{[DllImport]} 会被明确拒绝，并提示你改写。
+
+\item[文件读进来是 \pn{WStr}，我想按字节处理怎么办？]
+用 \pn{ReadAllBytes} 拿 \pn{BytesMut}，再自己按字节解析；文本与字节是两条路，不要混。
+
+\item[WinForms 程序怎么打包成 exe？]
+\pn{pnb build app.pnb --exe app.exe --icon app.ico}，或用项目文件与 \pn{pnb pack}。第 13 章有完整流程。
+
+\item[能调用 COM 吗？]
+能，运行时提供了 COM 投影，但那是另一套声明方式，超出本书范围。需要时看《Antumbra Studio 技术手册》的跨语言边界一章。
+\end{qa}
+
+\begin{projects}
+\item 写一个 \pn{sysinfo} 工具：打印屏幕分辨率、当前目录、系统目录路径（提示：\pn{GetSystemPaths} 相关 API 需要自己声明，先用 \pn{GetFileAttributesW} 判断路径存在）。
+\item 写一个 \pn{cat} 工具：从命令行参数取文件名，读出来打印；文件不存在时给出可读错误，而不是让程序崩。
+\item 写一个 \pn{fetch} 工具：从参数取 URL，抓取后统计字符数与前 60 个字符。
+\item 把程序 12-3 扩成“点击按钮切换标签文字”，再加一个文本框，点击时把文本框内容显示到标签上。
+\end{projects}
+
+
+
+

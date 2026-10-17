@@ -1,0 +1,163 @@
+\chapter{诊断码速查}\label{appa}
+
+编译器的每条错误和警告都带一个稳定编号。编号比文案可靠：文案会改，编号不会。看到报错先用 \pn{pnb explain <码>} 查一句摘要，再回这张表定位原因。
+
+码的前缀表示“哪一层发现的”：
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+前缀 & 阶段 & 典型含义 \\
+\midrule
+\pn{PN-L} & 词法 & 字符层面就不合法：非法字符、字符串没闭合 \\
+\pn{PN-S} & 语法 & 词都对，但句子结构不对 \\
+\pn{PN-T} / \pn{PN-H} & 语法 & 用了已废止的写法（旧类型名、手写生命周期） \\
+\pn{PN-E} & 语义 & 名字、类型、模块、契约层面的错 \\
+\pn{PN-U} & 链接 & 声明了但找不到定义 \\
+\pn{PN-W} & 语义（警告） & 能编过，但很可能不是你想要的 \\
+\pn{PN-R} & 资源登记 & 库路径、DLL 别名、声明文件的登记问题 \\
+\pn{PN-C} / \pn{PN-P} & 语义 & \pn{Clone} 与指针的用法错误 \\
+\pn{PN-M} & 语义 & 外部托管对象的释放方式错误 \\
+\pn{PN-L3xx} & 归属判定 & \pn{move} 相关（注意与词法的 \pn{PN-L001} 同前缀不同域） \\
+\pn{XL-} & 归属判定 & 强持有、逃逸、伪句柄 \\
+\pn{UM-} & 归属判定 & 环与多所有者 \\
+\pn{GF-} & guard & \pn{guard} 的形态限制 \\
+\pn{PB-} & 投影 & 外部声明的形状问题 \\
+\pn{WB-} & 有界层 & 有界层的登记与规模 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{词法与语法}
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{2.0cm}p{4.6cm}p{6.9cm}@{}}
+\toprule
+码 & 标题 & 常见触发 \\
+\midrule
+\endhead
+\pn{PN-L001} & 词法错误 & 字符串没闭合；出现全角引号；\pn{\$"..."} 美元插值（已删除） \\
+\pn{PN-S001} & 语法错误 & 最泛的一类：少了分号、括号不配对、\pn{var} 带了类型标注、枚举变体写成 \pn{Circle(int32)} \\
+\pn{PN-S606} & \pn{*} 解引用已取消 & 从 C 带来的习惯写法 \pn{*p} \\
+\pn{PN-S607} & 取地址 \pn{\&} 已取消 & 写 \pn{\&x}；应改用 \pn{Ptr.of(x)} 且只在 \pn{unsafe} 块内 \\
+\pn{PN-T101} & 废止的类型名 & 写了 \pn{int64}、\pn{uint64}、\pn{float64}、\pn{long}、\pn{short}、\pn{byte}、\pn{double} \\
+\pn{PN-H001} & 手写生命周期角色已废止 & 写了 \pn{owned} / \pn{borrowed} 之类的角色标注 \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{语义}
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{2.0cm}p{4.6cm}p{6.9cm}@{}}
+\toprule
+码 & 标题 & 常见触发 \\
+\midrule
+\endhead
+\pn{PN-E001} & 名字解析失败 & 拼错标识符；用了未 \pn{using} 的模块别名前缀 \\
+\pn{PN-E002} & 类型不匹配 & \pn{switch} 分支类型不一致（常见 \pn{int32} 与 \pn{()}）；\pn{let} 标注与初值不符 \\
+\pn{PN-E003} & 声明形状非法 & 结构体字段缺类型；函数参数与返回写反 \\
+\pn{PN-E010} & 容器构造缺少目标类型 & 写 \pn{List::New()} 却没给 \pn{let} 标注 \\
+\pn{PN-E012} & 投影参数缺少封送要求 & extern 参数没写 \pn{in} / \pn{out} 之类的方向 \\
+\pn{PN-E013} & 未知的 ABI 类型 & 声明里用了 ABI 认不出的类型 \\
+\pn{PN-E014} & ABI 类型与语言类型不兼容 & DLL 声明写 \pn{int} 而转换块写 \pn{int32} \\
+\pn{PN-E015} & 返回 ABI 字符串的签名不对 & 让外部函数直接返回 \pn{WStr} \\
+\pn{PN-E021} & 导入的模块不存在 & \pn{using} 了不存在的模块 \\
+\pn{PN-E022} & 模块名重复 & 两个文件声明同一个 \pn{namespace} 且冲突 \\
+\pn{PN-E024} & 类库模块与本项目模块同名 & 项目模块撞了 BCL 模块名 \\
+\pn{PN-E025} & 类库类型与项目类型重名 & 自定义类型撞了 BCL 类型名 \\
+\pn{PN-E030} & 违反 \pn{[NotNull]} 契约 & 把可能为空的值传给标注了非空的参数 \\
+\pn{PN-E900} & 编译器内部不一致 & 编译器自身出问题；把触发代码连同报错一起反馈 \\
+\pn{PN-U001} & 未定义的引用 & 声明了函数但没写实现 \\
+\pn{PN-W031} & 调用了 \pn{[Obsolete]} 成员 & 用了标记为过时的 API \\
+\pn{PN-W032} & 调用了 \pn{[Deprecated]} 成员 & 用了标记为弃用的 API \\
+\pn{ST-W010} & \pn{var} 推导让读者猜类型 & 初值类型不直观时建议改成 \pn{let} \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{资源、指针与外部调用}
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{2.0cm}p{4.9cm}p{6.6cm}@{}}
+\toprule
+码 & 标题 & 常见触发 \\
+\midrule
+\endhead
+\pn{PN-C801} & \pn{Clone} 用在值类型上 & 对 \pn{int32} 这类标量写 \pn{Clone x} \\
+\pn{PN-P401} & 安全区里使用了指针 & \pn{Ptr} 出现在 \pn{unsafe} 块外 \\
+\pn{PN-M906} & 手动释放外部托管对象 & 对托管对象调 \pn{Close} / \pn{Free} \\
+\pn{PN-R104} & 路径别名里写了绝对路径 & 别名应写相对路径 \\
+\pn{PN-R105} & 库路径向上跨了不止一层 & \pn{../..} 用得太多 \\
+\pn{PN-R106} & 库文件不存在 & 声明的 \pn{.pnb} 路径找不到 \\
+\pn{PN-R109} & 同一个别名绑定了两个地址 & 两个 \pn{using ... as x} 指向不同模块 \\
+\pn{PN-R110} & 把 DLL 别名当成模块点函数 & 把库别名当命名空间用 \\
+\pn{PN-W801} & 登记的 DLL 在磁盘上找不到 & \pn{dlls} 里登记了但文件不在 \\
+\pn{PN-W802} & DLL 别名没有登记声明文件 & 用了别名但没有对应声明 \\
+\pn{PN-W803} & DLL 比声明文件新 & DLL 被替换过，声明可能已过期 \\
+\pn{PN-W804} & 裸用库模块名（没带别名前缀） & 应写 \pn{别名.函数} \\
+\pn{PN-W805} & async 函数跨 C ABI 导出（隐式挂起） & 导出 \pn{async fn} 会挂起调用方 \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{归属判定（VERDICT）}
+
+这一组是 Penumbra 特有的一套，也是初学者最容易一次撞上三四个的地方。要点只有一句：\textbf{引用类型的值只有一个“移交”通道，复制必须显式}。
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{2.0cm}p{5.3cm}p{6.2cm}@{}}
+\toprule
+码 & 标题 & 常见触发 \\
+\midrule
+\endhead
+\pn{PN-L301} & 漏写 move（线性值被复制） & \pn{let k: handle<T> = h;} 或传参没写 \pn{move} \\
+\pn{PN-L303} & 多余 move（纯值没有所有权） & 对普通结构体写 \pn{move x} \\
+\pn{PN-L304} & 使用已移交的值 & \pn{move} 之后又读原变量 \\
+\pn{XL-E002} & 伪句柄被当成可关闭句柄 & 把 \pn{-1} 之类的伪句柄拿去关闭 \\
+\pn{XL-E004} & 对称强持有 & 两个对象互相强持有 \\
+\pn{XL-E005} & Pinned 字段闭包含强引用 & 固定对象里塞了强引用 \\
+\pn{XL-E006} & 引用型实参缺少 move & 传 \pn{ptr<WStr>} 参数时没写 \pn{move} \\
+\pn{XL-E007} & 引用型值逃逸到内层作用域 & 内层作用域持有外层的引用值 \\
+\pn{UM-E001} & exclusive 类型参与强引用环 & 独占类型进了环 \\
+\pn{UM-E002} & exclusive 类型有多个强所有者 & 独占类型被两处强持有 \\
+\pn{UM-E003} & safe 类型的强引用闭包成环 & 普通类型互相持有形成环 \\
+\pn{UM-W001} & 类型未标注归属语义 & 没写 \pn{[local]} / \pn{[shared]} 之类标注 \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{guard、投影与有界层}
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{2.0cm}p{5.0cm}p{6.5cm}@{}}
+\toprule
+码 & 标题 & 常见触发 \\
+\midrule
+\endhead
+\pn{GF-E002} & guard 嵌套超过两层 & 三层 \pn{guard} 叠在一起 \\
+\pn{GF-E003} & guard 作用域内声明了带 deinit 的值 & 在 \pn{guard} 里建句柄 \\
+\pn{GF-W001} & guard 体内语句过多 & 提示把主体抽成函数 \\
+\pn{GF-W002} & guard 体内 return & \pn{guard} 里提前返回 \\
+\pn{PB-E001} & 投影声明重复 & 同一函数声明了两遍 \\
+\pn{PB-E002} & extern 声明缺少调用约定 & 没写 \pn{stdcall} / \pn{cdecl} \\
+\pn{PB-E005} & 位域字段类型非法 & 位域用了非整数类型 \\
+\pn{PB-W001} & 投影缺少人工契约条目 & 声明了但没有契约描述 \\
+\pn{PB-W002} & 用整数与句柄比较 & 句柄不该和整数比大小 \\
+\pn{WB-E001} & 有界层未登记 & 用了未登记的有界层 \\
+\pn{WB-E002} & 有界层超出登记规模 & 层的大小超过登记上限 \\
+\pn{K-T030} & Krait 类型错误（投影形状） & 用 Krait 写投影时形状不匹配 \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\begin{tip}[怎么读一条报错]
+一条报错至少包含三段信息：位置（文件:行:列）、码与标题、可能的建议行。先看码判断“哪一层”，再看建议行——建议行通常直接给出改法。真看不懂时 \pn{pnb explain} 一下，它的摘要比报错更短，适合贴进搜索框。
+\end{tip}
+

@@ -1,0 +1,52 @@
+\chapter{术语表}\label{appc}
+
+按英文术语的字母序排列。中文名是本书正文统一使用的叫法；同一概念在其他资料里可能另有译名，以本表为准。
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{3.7cm}p{3.5cm}p{7.2cm}@{}}
+\toprule
+英文 & 中文 & 定义 \\
+\midrule
+\endhead
+ABI & 二进制接口 & 函数在机器层面的调用约定：参数怎么传、返回值放哪、谁负责清理栈。投影声明必须与它严格一致。 \\
+ARC-GC & 引用计数回收 & 运行期回收：计数归零即释放；互相持有的环交给独立的环收集器。 \\
+async / await & 异步 / 等待 & \pn{async fn} 调用只造一个 \pn{Task}，不执行；\pn{await} 才把它交给调度器并让出控制权。 \\
+bounded layer & 有界层 & 规模被登记并受检查的一层结构，超出登记上限报 \pn{WB-E002}。 \\
+COW & 写时复制 & \pn{WStr} 的复制策略：共享底层缓冲，真正修改时才复制一份。 \\
+deinit & 析构 & 值被销毁时自动执行的方法；在 Penumbra 里绑定“函数返回”这个时点。 \\
+deterministic & 确定性 & 释放时机在编译期就能确定，不依赖 GC 的扫描节奏。 \\
+downgrade / upgrade & 降级 / 升级 & 强引用转弱引用、弱引用尝试转回强引用；后者在对象已死后返回 \pn{None}。 \\
+drop & 释放 & 线性值离开作用域时执行的清理动作。 \\
+FFI & 外部函数接口 & 调用 C ABI 或 Windows DLL 的机制，Penumbra 用投影声明描述。 \\
+guard & 守卫子句 & 函数开头集中校验前置条件的语法结构；限制嵌套层数、禁止内部 \pn{return}。 \\
+handle\texorpdfstring{<T>}{<T>} & 句柄 & 代表必须被关闭的资源的线性类型，不能隐式复制。 \\
+impl & 实现块 & 给结构体挂方法的语法块。 \\
+inline C++ & 内联 C++ & 在 Penumbra 源码里直接写一段 C++ 并编译进去，属于高门槛逃生口。 \\
+linear value & 线性值 & 必须且只能被释放一次的值：句柄、引用计数对象、固定缓冲。 \\
+move & 移交 & 把线性值的所有权交给另一个变量或函数，写作 \pn{move x}；移交后原变量不可再用（\pn{PN-L304}）。 \\
+monomorphization & 单态化 & 泛型在编译期为每个实参类型各生成一份代码。 \\
+Option & 可选值 & \pn{Some(v)} 或 \pn{None}，表示“可能没有”，用于可就地处理的缺失。 \\
+pinned & 固定 & 对象地址被锁定、不可移动，含强引用时受额外约束（\pn{XL-E005}）。 \\
+projection & 投影 & 把外部 DLL 或运行时能力映射成 Penumbra 声明的中间层（\pn{.pnbi}）。 \\
+refcount & 引用计数 & 每个堆对象上的持有者数量，归零即释放。 \\
+Result & 结果 & \pn{Ok(v)} 或 \pn{Err(e)}，表示需要调用者决策的失败。 \\
+root task & 根任务 & \pn{Main} 所在的任务；它结束时若还有未完成任务，会打印泄漏提示。 \\
+scheduler & 调度器 & 单线程、协作式的任务队列，只在 \pn{await} 处切换。 \\
+single-threaded & 单线程 & 所有任务在同一线程上轮流执行，不存在数据竞争，也不存在真并行。 \\
+strong reference & 强引用 & 会增加引用计数的持有关系。 \\
+struct & 结构体 & 数据聚合的声明形式；在 Penumbra 里是引用语义，不是值类型。 \\
+Task\texorpdfstring{<T>}{<T>} & 任务 & 异步调用的返回值，代表“将来会产出 T 的一件事”。 \\
+template string & 模板串 & 反引号包起来的插值字符串，形如 \pn{`a\$\{x\}b`}，产出 \pn{WStr}。 \\
+trace & 跟踪 & \pn{diag.trace} 输出的诊断行，接收 \pn{ptr<WStr>}，因此传变量要写 \pn{move}。 \\
+VERDICT & 归属判定 & 编译期分析：证明独占、发现环、要求标注。名字取自“裁决”。 \\
+weak reference & 弱引用 & 不增加引用计数的观察者，对象死后自动失效。 \\
+WStr & 宽字符串 & 值语义、写时复制的字符串类型，支持 \pn{IndexOf}、\pn{Substring}、\pn{Length}。 \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\begin{tip}[术语的两个易混点]
+\textbf{“线性值”不等于“不可变”}：线性值可以被修改，只是不能被复制。\textbf{“引用语义”不等于“共享可变”}：\pn{struct} 的赋值让两个变量指向同一对象，要副本得自己 \pn{Clone}。
+\end{tip}
+

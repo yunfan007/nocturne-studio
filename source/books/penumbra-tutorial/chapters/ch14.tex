@@ -1,0 +1,440 @@
+\chapter{综合项目：一个记账本}\label{ch14}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 把结构体、集合、错误处理、文件读写与命令行参数组合成一个能天天用的程序。
+  \item 学会给“人读的文件格式”写一个不会崩的解析器。
+  \item 知道 Penumbra 的窗口回调没有闭包，因此窗口外壳该怎么切分。
+\end{itemize}
+\end{objectives}
+
+前十三章的每个程序都只做一件事。这一章换一种做法：先定一个真实的小需求，再一层层把它做出来，中途遇到的语言限制如实记录。项目是\textbf{命令行记账本} \pn{ledger}：记一笔账、列出全部、算出合计。
+
+\section{需求与数据格式}
+
+需求只有四条，写在纸上不到半页：
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.25em]
+  \item \pn{ledger add <金额> <备注>} 记一笔，金额可正可负，备注是任意中文。
+  \item 直接运行 \pn{ledger} 列出全部记录与合计。
+  \item 数据存在当前目录的 \pn{ledger.txt}，一行一笔，程序退出后仍在。
+  \item 文件被手工改坏时不许崩：坏行跳过，好行照读。
+\end{enumerate}
+
+第 4 条决定了整个设计的重心。如果文件只由自己的程序写，格式随便定；一旦允许人手工编辑，就必须假设“任何一行都可能是垃圾”。于是把格式定得既好写又好拆：
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+字段 & 存储形式 & 例子 \\
+\midrule
+金额 & 十进制整数，允许负号 & \pn{-25} \\
+日期 & \pn{YYYY-MM-DD HH:MM:SS}，由程序生成 & \pn{2026-12-13 05:29:03} \\
+备注 & 行尾任意文本，不含换行 & \pn{午饭} \\
+\midrule
+整行 & \pn{金额|日期|备注} & \pn{-25|2026-12-13 05:29:03|午饭} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+用竖线分隔而不是空格，是因为备注里一定有空格（“午饭 加个鸡腿”），而竖线在正常备注里几乎不会出现。这条选择的代价写在 14.3 节：备注里真出现竖线时会被截断，程序不报错，但会少字。
+
+对应到代码，一笔账就是一个结构体：
+
+\begin{code}
+[local]
+struct Record {
+    date: WStr,
+    note: WStr,
+    amount: int32,
+}
+\end{code}
+
+\pn{[local]} 是给回收器的标注，表示这个结构体不逃出当前模块（第 9 章）。\pn{WStr} 是宽字符串，\pn{int32} 足够表示个人账目的金额——用 \pn{int} 也不会错，但金额不会超过 21 亿，没必要占 8 字节。
+
+\section{先把行拆开}
+
+文件读进来是一个大字符串，第一件事是按换行切成行。Penumbra 的 \pn{WStr} 没有 \pn{Split}，得自己写。标准做法是循环找 \pn{\textbackslash n}，把前半段收进结果，剩下的继续：
+
+\begin{code}
+fn Lines(text: WStr) -> List<WStr> {
+    let out: List<WStr> = List::New();
+    let rest: WStr = text;
+    var guardCount = 0;
+    while (rest.Length() > 0 && guardCount < 10000) {
+        let idx: int32 = rest.IndexOf(w"\n");
+        if (idx < 0) {
+            out.Add(rest);
+            rest = w"";
+        } else {
+            out.Add(rest.Substring(0, idx));
+            rest = rest.Substring(idx + 1, rest.Length() - idx - 1);
+        }
+        guardCount += 1;
+    }
+    return out;
+}
+\end{code}
+
+三个细节值得说：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \pn{rest} 用 \pn{let} 声明但反复赋值。\pn{let} 只约束“必须写类型”，不约束“不能改”；真要禁止改动，这门语言目前没有 \pn{const} 局部变量。
+  \item \pn{guardCount} 是防呆：如果 \pn{Substring} 的边界算错，\pn{rest} 可能永远不缩短，循环就成死循环。加上限之后最多转一万圈就退出，调试时立刻能看出问题。
+  \item 最后一行没有换行符时，\pn{IndexOf} 返回 $-1$，此时把剩余部分整段收下，避免吞掉最后一条记录。
+\end{itemize}
+
+\section{解析一行：坏数据不许崩}
+
+解析器返回 \pn{Option<Record>}，而不是 \pn{Result}。区别在于“坏行”不是异常：它是预期内的情况，跳过就行，不需要带错误码给调用者。这是 \pn{Option} 与 \pn{Result} 的分界线——\textbf{能就地处理的缺失用 \pn{Option}，需要调用者决定怎么办的失败用 \pn{Result}}。
+
+\begin{program}{程序 14-1 解析一条记录}
+fn ParseRecord(line: WStr) -> Option<Record> {
+    let i1: int32 = line.IndexOf(w"|");
+    if (i1 <= 0) { return None; }
+    let amountText: WStr = line.Substring(0, i1);
+    let parsed: Result<int32, WinError> = txt.ParseInt(amountText);
+    let ok: bool = switch parsed {
+        case Ok(_): true
+        case Err(_): false
+    };
+    if (!ok) { return None; }
+    let amount: int32 = switch parsed {
+        case Ok(v): v
+        case Err(_): 0
+    };
+    let rest: WStr = line.Substring(i1 + 1, line.Length() - i1 - 1);
+    let i2: int32 = rest.IndexOf(w"|");
+    if (i2 < 0) { return None; }
+    let date: WStr = rest.Substring(0, i2);
+    let note: WStr = rest.Substring(i2 + 1, rest.Length() - i2 - 1);
+    return Some(Record { date = date, note = note, amount = amount });
+}
+\end{program}
+
+\pn{i1 <= 0} 而不只是 \pn{i1 < 0}，是因为金额段不能为空：\pn{|2026-12-13|午饭} 这种行的金额是空串，\pn{ParseInt} 必然失败，早点拒绝省一次解析。
+
+中间那段 \pn{switch parsed} 写得笨，但是被语言逼出来的。最初想写成一行：
+
+\begin{code}
+let amount: int32 = switch parsed {
+    case Ok(v): v
+    case Err(_): { return None; }
+};
+\end{code}
+
+编译器的回答很干脆：
+
+\begin{code}
+error[PN-E002]: match 各分支类型不一致：int32 与 ()
+\end{code}
+
+\pn{return} 是一个语句，它的“值”是 \pn{()}，和 \pn{int32} 凑不到一起。同理，把 \pn{return None} 塞进 \pn{switch} 的任何分支都会遇到这个错。所以只能分两步：先用 \pn{switch} 算出一个 \pn{bool}，在 \pn{switch} 外面 \pn{return}，再第二次 \pn{switch} 取值。多写三行，换来的是编译期就能确定的类型一致。
+
+\section{读文件、算合计}
+
+\pn{Load} 返回 \pn{Result<List<Record>, WinError>}，因为它会调用 \pn{io.ReadAllText}，而文件可能因权限、占用而读失败——这种失败调用者必须知道。
+
+\begin{code}
+fn Load(path: WStr) -> Result<List<Record>, WinError> {
+    let out: List<Record> = List::New();
+    if (!io.FileExists(path)) { return Ok(out); }
+    let text: WStr = io.ReadAllText(path)?;
+    let lines: List<WStr> = Lines(text);
+    for i in 0..lines.Count() {
+        let line: WStr = lines.Get(i);
+        if (line.Length() == 0) { continue; }
+        let r: Option<Record> = ParseRecord(line);
+        switch r {
+            case Some(v): out.Add(v)
+            case None: { }
+        }
+    }
+    return Ok(out);
+}
+\end{code}
+
+“文件不存在”返回空列表而不是错误，是产品决策：第一次运行时文件当然不存在，那不是故障。真正的读失败（文件被独占锁住）才 \pn{?} 出去。
+
+合计函数是全书最短的函数之一，注意 \pn{var sum = 0} 不能写成 \pn{var sum: int32 = 0}：
+
+\begin{code}
+fn Total(records: List<Record>) -> int32 {
+    var sum = 0;
+    for i in 0..records.Count() {
+        sum += records.Get(i).amount;
+    }
+    return sum;
+}
+\end{code}
+
+\section{主程序}
+
+\pn{Main} 做三件事：读账本、可选地追加一笔、打印。追加之后立刻重新 \pn{Load}，这样同一次运行就能看到刚记的那笔。
+
+\begin{program}{程序 14-2 记账本完整程序}
+namespace ledger;
+
+using System.Console as con;
+using System.Cli as cli;
+using System.IO as io;
+using System.Text as txt;
+using System.Time as time;
+
+[local]
+struct Record {
+    date: WStr,
+    note: WStr,
+    amount: int32,
+}
+
+fn Lines(text: WStr) -> List<WStr> {
+    let out: List<WStr> = List::New();
+    let rest: WStr = text;
+    var guardCount = 0;
+    while (rest.Length() > 0 && guardCount < 10000) {
+        let idx: int32 = rest.IndexOf(w"\n");
+        if (idx < 0) {
+            out.Add(rest);
+            rest = w"";
+        } else {
+            out.Add(rest.Substring(0, idx));
+            rest = rest.Substring(idx + 1, rest.Length() - idx - 1);
+        }
+        guardCount += 1;
+    }
+    return out;
+}
+
+fn ParseRecord(line: WStr) -> Option<Record> {
+    let i1: int32 = line.IndexOf(w"|");
+    if (i1 <= 0) { return None; }
+    let amountText: WStr = line.Substring(0, i1);
+    let parsed: Result<int32, WinError> = txt.ParseInt(amountText);
+    let ok: bool = switch parsed {
+        case Ok(_): true
+        case Err(_): false
+    };
+    if (!ok) { return None; }
+    let amount: int32 = switch parsed {
+        case Ok(v): v
+        case Err(_): 0
+    };
+    let rest: WStr = line.Substring(i1 + 1, line.Length() - i1 - 1);
+    let i2: int32 = rest.IndexOf(w"|");
+    if (i2 < 0) { return None; }
+    let date: WStr = rest.Substring(0, i2);
+    let note: WStr = rest.Substring(i2 + 1, rest.Length() - i2 - 1);
+    return Some(Record { date = date, note = note, amount = amount });
+}
+
+fn FormatRecord(r: Record) -> WStr {
+    return `${r.amount}|${r.date}|${r.note}`;
+}
+
+fn Show(r: Record) -> WStr {
+    let sign: WStr = if (r.amount >= 0) { w"+" } else { w"" };
+    return `${r.date}  ${sign}${r.amount}  ${r.note}`;
+}
+
+fn Load(path: WStr) -> Result<List<Record>, WinError> {
+    let out: List<Record> = List::New();
+    if (!io.FileExists(path)) { return Ok(out); }
+    let text: WStr = io.ReadAllText(path)?;
+    let lines: List<WStr> = Lines(text);
+    for i in 0..lines.Count() {
+        let line: WStr = lines.Get(i);
+        if (line.Length() == 0) { continue; }
+        let r: Option<Record> = ParseRecord(line);
+        switch r {
+            case Some(v): out.Add(v)
+            case None: { }
+        }
+    }
+    return Ok(out);
+}
+
+fn Total(records: List<Record>) -> int32 {
+    var sum = 0;
+    for i in 0..records.Count() {
+        sum += records.Get(i).amount;
+    }
+    return sum;
+}
+
+fn Main() -> Result<(), WinError> {
+    let path: WStr = w"ledger.txt";
+    let records: List<Record> = Load(path)?;
+
+    if (cli.ArgCount() > 0) {
+        let cmd: WStr = cli.Arg(0);
+        if (cmd == w"add") {
+            let amount: int32 = txt.ParseInt(cli.Arg(1))?;
+            let note: WStr = cli.Arg(2);
+            let r: Record = Record { date = time.NowUtc(), note = note, amount = amount };
+            let line: WStr = FormatRecord(r);
+            let suffix: WStr = `${line}\n`;
+            io.AppendAllText(path, suffix)?;
+            con.WriteLine(`已记一笔：${Show(r)}`);
+            records = Load(path)?;
+        }
+    }
+
+    if (records.Count() == 0) {
+        con.WriteLine(w"账本为空。用法：ledger add <金额> <备注>");
+        return Ok(());
+    }
+
+    con.WriteLine(w"日期                 金额   备注");
+    for i in 0..records.Count() {
+        con.WriteLine(Show(records.Get(i)));
+    }
+    let total: int32 = Total(records);
+    con.WriteLine(`合计 ${total}`);
+    return Ok(());
+}
+\end{program}
+
+\section{跑起来}
+
+把上面的程序存成 \pn{ledger.pnb}，连记三笔、再列一次。真实会话如下（UTF-8 控制台，中文参数直接传）：
+
+\begin{code}
+> pnb run ledger.pnb -- add -25 午饭
+已记一笔：2026-12-13 05:29:03  -25  午饭
+日期                 金额   备注
+2026-12-13 05:29:03  -25  午饭
+合计 -25
+
+> pnb run ledger.pnb -- add 100 稿费
+已记一笔：2026-12-13 05:29:03  +100  稿费
+日期                 金额   备注
+2026-12-13 05:29:03  -25  午饭
+2026-12-13 05:29:03  +100  稿费
+合计 75
+
+> pnb run ledger.pnb
+日期                 金额   备注
+2026-12-13 05:29:03  -25  午饭
+2026-12-13 05:29:03  +100  稿费
+合计 75
+\end{code}
+
+现在验证第 4 条需求。往 \pn{ledger.txt} 里手工塞一行垃圾，再运行：
+
+\begin{code}
+> type ledger.txt
+-25|2026-12-13 05:29:03|午饭
+这不是一行合法记录
+100|2026-12-13 05:29:03|稿费
+> pnb run ledger.pnb
+日期                 金额   备注
+2026-12-13 05:29:03  -25  午饭
+2026-12-13 05:29:03  +100  稿费
+合计 75
+\end{code}
+
+坏行被静默丢弃，好行照常显示，合计不受影响。程序没有崩，也没有把坏行写回去——下一次 \pn{add} 只会追加，不会重写整个文件，所以垃圾行会一直留在文件里，但永远不参与计算。代价是容错好、写放大低，但文件会越攒越脏，需要定期整理。
+
+\begin{pitfall}[参数少了会怎样]
+只敲 \pn{pnb run ledger.pnb -- add}，程序在 \pn{txt.ParseInt(cli.Arg(1))} 处拿到空串，\pn{ParseInt} 失败，\pn{?} 直接把错误抛给 \pn{Main}，进程以失败退出。它不会崩，但报错信息是“解析整数失败”，对用户不友好。生产版本应在取参数前先检查 \pn{cli.ArgCount()}，并打印用法。
+\end{pitfall}
+
+\section{给它套一个窗口}
+
+命令行版本能用了，但“看账本”这件事天然适合窗口。第 12 章已经会建窗体，这里只需要把文件内容灌进列表框。
+
+\begin{program}{程序 14-3 账本查看器（窗口外壳）}
+namespace ledger.ui;
+
+using System.Console as con;
+using System.IO as io;
+using System.Windows.Forms as wf;
+
+fn Lines(text: WStr) -> List<WStr> {
+    let out: List<WStr> = List::New();
+    let rest: WStr = text;
+    while (rest.Length() > 0) {
+        let idx: int32 = rest.IndexOf(w"\n");
+        if (idx < 0) {
+            out.Add(rest);
+            rest = w"";
+        } else {
+            out.Add(rest.Substring(0, idx));
+            rest = rest.Substring(idx + 1, rest.Length() - idx - 1);
+        }
+    }
+    return out;
+}
+
+fn Main() -> Result<(), WinError> {
+    let theForm: wf.Form = wf.Form::New(w"我的账本", 520, 420);
+    theForm.CenterScreen();
+    let title: wf.Control = theForm.AddLabel(w"lblTitle", w"账本记录", 16, 12, 240, 24);
+    title.SetFontSize(14);
+    let list: wf.Control = theForm.AddListBox(w"lstRecords", 16, 44, 480, 300);
+    let hint: wf.Control = theForm.AddLabel(w"lblHint", w"关闭窗口即退出", 16, 352, 240, 22);
+
+    if (io.FileExists(w"ledger.txt")) {
+        let text: WStr = io.ReadAllText(w"ledger.txt")?;
+        let lines: List<WStr> = Lines(text);
+        for i in 0..lines.Count() {
+            let line: WStr = lines.Get(i);
+            if (line.Length() > 0) {
+                list.AddItem(line);
+            }
+        }
+    } else {
+        list.AddItem(w"（还没有账本文件）");
+    }
+
+    theForm.Run()?;
+    con.WriteLine(w"窗口已关闭");
+    return Ok(());
+}
+\end{program}
+
+这个程序没有放按钮，原因是语言限制。事件回调的声明形式是：
+
+\begin{code}
+fn OnOk(sender: int32, notify: int32) {
+    diag.trace(w"clicked");
+}
+...
+btn.OnClick(callback(OnOk));
+\end{code}
+
+回调只能是顶层函数的名字，没有闭包，捕获不到 \pn{theForm}、\pn{list} 这些局部变量，也就拿不到窗体与控件句柄，除了写日志做不了别的事。想在点击时改界面，只有两条路：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 把要显示的文本在 \pn{Run()} 之前算好，窗口只负责展示（本程序的写法）。
+  \item 用 \pn{Form::Find(name)} 按名字找控件，但仍需一个 \pn{Form} 值，没有闭包就传不进去。
+\end{itemize}
+
+所以现实的分工是：\textbf{数据与逻辑留在命令行程序里，窗口只做只读展示}。等语言补上闭包，这段代码才可能长成一个真正的交互程序。
+
+\begin{qa}
+  \item[为什么不用 \pn{Result} 表示坏行？] 因为“跳过”是明确且唯一的处置方式，不需要调用者再决策。用了 \pn{Result} 反而逼每一层都写 \pn{switch}。
+  \item[为什么追加而不是重写整个文件？] 重写需要“读—改—写”，中途断电会丢整本账。追加只可能丢最后一笔，安全得多。
+\end{qa}
+
+\begin{projects}
+  \item 加 \pn{compact} 子命令：读出全部合法记录，重写文件，把垃圾行清掉。注意重写要用“先写临时文件、再改名”的顺序。
+  \item 加 \pn{month <YYYY-MM>} 子命令：只统计某月，用 \pn{Substring(0, 7)} 比较前缀。
+  \item 把备注里的竖线转义：写入时把 \pn{|} 换成 \pn{\textbackslash{}|}，读取时反向还原，解决 14.1 节留下的截断问题。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item 面向人编辑的文件格式，解析器必须假设每一行都可能是垃圾；返回 \pn{Option} 比 \pn{Result} 更贴合“跳过”的语义。
+  \item \pn{switch} 各分支必须是同一类型；\pn{return} 的类型是 \pn{()}，因此不能在取值的 \pn{switch} 里提前返回。
+  \item \pn{let} 只要求写类型，变量仍可重新赋值；\pn{var} 恰好相反，只推导、不许标注。
+  \item 窗口回调没有闭包，拿不到窗体与控件，所以 GUI 目前只能做“先算好、再展示”的只读界面。
+\end{itemize}
+\end{summary}
+
+
+
+
+

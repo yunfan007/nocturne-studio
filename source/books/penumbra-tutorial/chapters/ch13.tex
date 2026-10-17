@@ -1,0 +1,217 @@
+\chapter{工程、构建与工具链}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.2em,itemsep=0.15em]
+  \item 会用 \pn{pnb new} 建工程，知道生成了哪些文件；
+  \item 看得懂 \pn{.pnbproj} 里真正重要的字段；
+  \item 会 \pn{build} / \pn{pack} 出可执行文件，会写能被 \pn{pnb test} 跑的用例；
+  \item 会用 \pn{fmt}、\pn{doc}、\pn{explain} 这些日常工具。
+\end{itemize}
+\end{objectives}
+
+\section{从单文件到工程}
+
+前三章一直用 \pn{pnb run hello.pnb}，那是最小用法：一个文件就是一个程序。真实项目需要目录、多个源文件、图标、构建配置，这时用工程：
+
+\begin{code}
+pnb new console Demo -o proj
+\end{code}
+
+输出告诉你生成了什么：
+
+\begin{code}
+已创建 控制台 项目：Demo
+  项目文件 proj\Demo.pnbproj
+  入口源码 proj\src/Demo.pnb
+\end{code}
+
+目录结构是固定的：
+
+\begin{code}
+proj\
+  Demo.pnbproj        工程文件
+  src\Demo.pnb        入口源码
+  build\debug\        构建产物
+\end{code}
+
+\section{工程文件里真正重要的字段}
+
+\pn{pnb new} 生成的 \pn{.pnbproj} 有几十行，多数不用动。下面这些值得知道：
+
+\begin{longtable}{@{}p{4.6cm}p{4.2cm}p{6.0cm}@{}}
+\toprule
+字段 & 示例 & 作用 \\
+\midrule
+\pn{name} & \pn{"Demo"} & 工程名，也是产物名 \\
+\pn{entry} & \pn{"src/Demo.pnb"} & 入口文件 \\
+\pn{kind} & \pn{"exe"} / \pn{"lib"} & 产物类型 \\
+\pn{backend} & \pn{"vm"} / \pn{"native"} & 字节码后端或原生汇编后端 \\
+\pn{emit\_exe} & \pn{true} & 构建时直接打包 exe \\
+\pn{optimize} & \pn{"speed"} / \pn{"size"} / \pn{"none"} & 优化取向 \\
+\pn{allow\_unsafe} & \pn{false} & 是否允许内联 C++ \\
+\pn{[paths].sources} & \pn{["src", "app"]} & 源码目录 \\
+\pn{[paths].output} & \pn{"build"} & 产物目录 \\
+\bottomrule
+\end{longtable}
+
+工程文件里所有路径都相对它自己所在目录，所以整个文件夹可以整体搬走。
+
+\begin{program}{13-1}
+# Penumbra project file（节选，只保留需要改的部分）
+[project]
+name = "Demo"
+entry = "src/Demo.pnb"
+kind = "exe"
+backend = "vm"
+emit_exe = true
+optimize = "speed"
+warnings = "default"
+
+[paths]
+sources = ["src", "app"]
+output = "build"
+
+[configurations.Debug]
+output = "build/debug"
+
+[configurations.Release]
+output = "build/release"
+\end{program}
+
+\section{构建与打包}
+
+\begin{code}
+pnb build --project Demo.pnbproj
+\end{code}
+
+它会先编出每个模块的 \pn{.pnbo}，再合成一个 \pn{.pnbx} 镜像，最后（\pn{emit\_exe = true} 时）打包成 exe：
+
+\begin{code}
+写入 build\debug\Demo.pnbx（242 函数、43 类型、182 投影，62189 字节）
+打包 build\debug\Demo.exe：VM 4139520 字节 + 中间码 62189 字节
+\end{code}
+
+直接运行 \pn{build\path{debug}\path{Demo.exe}}，输出是干净的一行：
+
+\begin{code}
+你好，Penumbra！
+\end{code}
+
+没有 \pn{结果 Ok(())} 那行——那是 \pn{pnb run} 的调试信息，打包后不再出现。
+
+三条构建命令的分工：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \pn{pnb build}：编成镜像，必要时打包 exe。
+  \item \pn{pnb pack --image build\path{Demo.pnbx} -o app.exe}：拿现成镜像单独打包，可换图标。
+  \item \pn{pnb obfuscate --image … --level medium}：提高逆向成本，语义不变。
+\end{itemize}
+
+\section{日常命令}
+
+\begin{longtable}{@{}p{6.0cm}p{9.0cm}@{}}
+\toprule
+命令 & 用途 \\
+\midrule
+\pn{pnb check <文件…>} & 只检查，最快的一遍 \\
+\pn{pnb run <文件…>} & 编译并运行，带运行期统计 \\
+\pn{pnb fmt <目录> --check} & 只报格式差异；去掉 \pn{--check} 就直接改 \\
+\pn{pnb doc <目录> -o docs.md} & 从紧邻声明的 \pn{//} 注释生成 API 文档 \\
+\pn{pnb test <目录>} & 收集 \pn{*.test.pnb} 逐个运行 \\
+\pn{pnb pkg list|install|remove} & 装包到 \pn{.pnb\path{packs}} \\
+\pn{pnb explain PN-L301} & 查诊断码的含义与改法 \\
+\pn{pnb lsp} & 以 stdio 提供语言服务，给编辑器用 \\
+\pn{pnb clean} & 删各工程的 build 目录，不碰源码 \\
+\bottomrule
+\end{longtable}
+
+\pn{pnb explain} 值得常用。它的输出比编译器那一行更完整，比如 \pn{PN-L301}：
+
+\begin{code}
+PN-L301  漏写 move（线性值被复制）
+含义：不可复制的值在赋值、传参或被调用方按移交语义接收时没写 move…
+改法一：转移所有权写 move：let b: handle<T> = move a;、f(move a)
+\end{code}
+
+\section{测试：一个文件一个用例}
+
+约定很朴素：目录里所有 \pn{*.test.pnb} 都是用例，逐个编译运行，退出码 0 即通过。
+
+\begin{program}{13-2}
+namespace demo.test;
+
+using System.Console as con;
+
+fn Add(a: int32, b: int32) -> int32 {
+    return a + b;
+}
+
+fn Main() -> Result<(), WinError> {
+    if (Add(2, 3) != 5) {
+        return Err(WinError { code = 1 });
+    }
+    con.WriteLine(w"add ok");
+    return Ok(());
+}
+\end{program}
+
+运行：
+
+\begin{code}
+pnb test src
+通过 src\Smoke.test.pnb
+test：通过 1 失败 0（共 1 个用例）
+\end{code}
+
+没有断言宏，也没有测试框架——失败就是返回 \pn{Err}。这种“用程序本身当断言”的做法很土，但零依赖、零魔法，适合小项目。
+
+\section{IDE 在这里扮演什么角色}
+
+Antumbra Studio 把上面这些命令包成了按钮，但它不是必需品：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 编辑器：补全、跳转、悬停、诊断实时显示（背后跑的是 \pn{pnb lsp}）。
+  \item 设计器：可视化摆控件，生成 \pn{AddXxx} 那类代码。
+  \item 调试器：断点、单步、查看局部变量（\pn{pnb debug}）。
+  \item DLL 向导：读一个 DLL 的导出表，生成 \pn{[DLL=…]} 声明（\pn{pnb dll import}）。
+\end{itemize}
+
+命令行能做完所有事，IDE 只是让它们更快。初学阶段建议先用命令行，把“哪一步在干什么”弄清楚。
+
+\begin{summary}
+\begin{itemize}
+  \item \pn{pnb new console|gui|lib|sln} 建工程，生成 \pn{.pnbproj} 与 \pn{src}。
+  \item 工程文件里重要的是 \pn{entry}、\pn{kind}、\pn{backend}、\pn{paths}。
+  \item \pn{pnb build} 出镜像并打包 exe；\pn{pnb pack} 单独打包。
+  \item \pn{*.test.pnb} 就是测试用例，退出码 0 即通过。
+  \item \pn{fmt}、\pn{doc}、\pn{explain}、\pn{lsp} 是日常四件套。
+\end{itemize}
+\end{summary}
+
+
+\begin{tip}[把常用命令写成批处理]
+每天都要敲 \pn{pnb check} 与 \pn{pnb build --project}，可以写一个 \pn{dev.cmd}，内容只有两行：先 \pn{check}，失败就 \pn{exit /b 1}，成功再 \pn{build}。把“检查通过”变成构建的前置条件，比事后补测试省事得多。
+\end{tip}
+\begin{qa}
+\item[为什么打包后的 exe 有四兆多？]
+因为它内嵌了 VM。这是“单文件可运行、不依赖 .NET”的代价。想要更小，可以走原生后端或裁剪 BCL，但那属于发布优化。
+
+\item[\pn{pnb build} 与 \pn{pnb run} 会互相影响吗？]
+不会。\pn{run} 直接用内存里的镜像跑，\pn{build} 落盘。两者都会先做完整检查。
+
+\item[能不能一个工程多个入口？]
+能。\pn{[run] function = "…"} 指定跑哪个函数；\pn{pnb run --fn 名字} 也能临时指定。
+
+\item[源码目录必须是 \pn{src} 吗？]
+不是。\pn{[paths].sources} 是列表，可以写多个目录；\pn{exclude} 里的目录不会被扫描。
+\end{qa}
+
+\begin{projects}
+\item 用 \pn{pnb new console} 建一个工程，把第 5 章的素数程序搬进去，改成“从命令行取上限”的工具，构建并运行 exe。
+\item 给工程加一个 \pn{src/Math.test.pnb}，测试三个函数；故意写错一个断言，确认 \pn{pnb test} 的退出码变成非零。
+\item 用 \pn{pnb doc} 给第 7 章的库存程序生成 API 文档，要求每个公开函数上方都有紧邻的 \pn{//} 注释。
+\item 用 \pn{pnb fmt --check} 检查你之前写的所有练习，把不合规的地方改到 0 个待格式化。
+\end{projects}
+
+
+

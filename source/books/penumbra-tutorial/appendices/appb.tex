@@ -1,0 +1,192 @@
+\chapter{与 C\#、Python 对照}\label{appb}
+
+这本书假设你至少会一门语言。会用不等于能迁移：把 C\# 的习惯直接搬进 Penumbra，最常撞的不是语法，而是“类型名写错”“字符串想加就加”“结构体以为在栈上”。这一章把最常见的对照关系列清楚，方便你按需查。
+
+\section{类型名}
+
+Penumbra 的类型名在 v1.1.1 做过一次“零兼容”改名，规则很短：\textbf{64 位是默认宽度，不写后缀}。
+
+\begin{center}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+宽度 & Penumbra & C\# & 备注 \\
+\midrule
+64 位有符号 & \pn{int} & \pn{long} & 旧写法 \pn{int64} 已废止 \\
+64 位无符号 & \pn{uint} & \pn{ulong} & 旧写法 \pn{uint64} 已废止 \\
+64 位浮点 & \pn{float} & \pn{double} & 旧写法 \pn{float64} / \pn{double} 已废止 \\
+32 位有符号 & \pn{int32} & \pn{int} & \\
+32 位无符号 & \pn{uint32} & \pn{uint} & \\
+32 位浮点 & \pn{float32} & \pn{float} & \\
+8 / 16 位 & \pn{int8}、\pn{int16} 等 & \pn{sbyte}、\pn{short} & \pn{byte} 已废止 \\
+布尔 & \pn{bool} & \pn{bool} & \\
+字符串 & \pn{WStr}（值语义，COW） & \pn{string}（引用） & 见 3.2 节 \\
+字符串构建 & \pn{String} & \pn{StringBuilder} & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+一条实用口诀：\textbf{看到 C\# 的 \pn{int}，Penumbra 里写 \pn{int32}；看到 C\# 的 \pn{long}，写 \pn{int}}。反过来最容易错——把 \pn{int} 当成 32 位，去和 Win32 的 \pn{int32} 参数对接，编译器会用 \pn{PN-E014} 拦住你。
+
+\section{声明与可变性}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.6cm}p{4.4cm}p{3.4cm}p{3.4cm}@{}}
+\toprule
+意图 & Penumbra & C\# & Python \\
+\midrule
+带类型声明 & \pn{let x: int32 = 1;} & \pn{int x = 1;} & \pn{x: int = 1} \\
+推导声明 & \pn{var x = 1;} & \pn{var x = 1;} & \pn{x = 1} \\
+只读 & 无局部只读 & \pn{readonly} / \pn{const} & 无（约定大写） \\
+重新赋值 & \pn{let} 声明的也能改 & 视声明而定 & 随时可改 \\
+字符串拼接 & 反引号模板串 & \pn{\$"..."} 或 \pn{+} & f-string \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+最容易踩的一条：\pn{let x = 1;} 在 Penumbra 里是错的（\pn{PN-S001}），必须写 \pn{let x: int32 = 1;}；而 \pn{var x: int32 = 1;} 也是错的（\pn{var} 不允许标注）。这不是风格问题，是硬规则。
+
+\section{字符串与输出}
+
+三个语言的“打印一行”看起来一样，语义差得远：
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.4cm}p{4.4cm}p{3.6cm}p{3.4cm}@{}}
+\toprule
+操作 & Penumbra & C\# & Python \\
+\midrule
+输出一行 & \pn{con.WriteLine(w"hi")} & \pn{Console.WriteLine("hi")} & \pn{print("hi")} \\
+输出整数 & \pn{con.WriteLineInt(n)} & 同上（重载） & \pn{print(n)} \\
+插值 & 反引号模板串 & \pn{\$"{n}"} & \pn{f"{n}"} \\
+拼接 & 模板串或 \pn{System.Text.Concat} & \pn{+} & \pn{+} \\
+转整数 & \pn{txt.ParseInt(s)?} & \pn{int.Parse(s)} & \pn{int(s)} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\pn{WStr + WStr} 会报“字符串不能用 + 拼接”。原因在实现：\pn{WStr} 是值语义的写时复制字符串，\pn{+} 每次都会产生新值，语义上容易让人误以为是原地追加。要么用模板串，要么显式调 \pn{Concat}，让开销看得见。
+
+另外，模板串里的布尔值格式化成 \pn{1} / \pn{0}，不是 \pn{true} / \pn{false}。要后者请用 \pn{WriteLineBool}。
+
+\section{结构体、类与引用语义}
+
+这是从 C\# 过来的人最需要重新建立直觉的地方。
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.5cm}p{4.6cm}p{3.4cm}p{3.4cm}@{}}
+\toprule
+概念 & Penumbra & C\# & Python \\
+\midrule
+数据聚合 & \pn{struct} + \pn{impl} & \pn{struct} / \pn{class} & \pn{class} / \pn{dataclass} \\
+赋值语义 & 引用（堆对象 + 计数） & 值类型复制 / 引用类型共享 & 引用 \\
+要副本 & 自己写 \pn{Clone} & 结构体默认复制 & \pn{copy.deepcopy} \\
+析构 & \pn{deinit}，函数返回时执行 & \pn{IDisposable} / 终结器 & \pn{\_\_del\_\_}（不保证） \\
+接口 & 无（用枚举分派） & \pn{interface} & 鸭子类型 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\pn{struct} 这个词在 Penumbra 里不代表“值类型”。\pn{let e = a; e.x = 99;} 会改到 \pn{a}——因为两者指向同一个堆对象。想要副本，得自己写 \pn{Clone} 方法。这一点在第 6 章用程序 6-1 演示过。
+
+\pn{deinit} 的执行时机也和 C\# 的 \pn{using} 不同：它绑在\textbf{函数返回}上，不是块结束。所以在同一个函数里 \pn{using} 一个文件句柄然后立刻 \pn{io.Delete}，会拿到错误码 32（文件被占用）。解决办法是把生命周期切成两个函数。
+
+\section{错误处理}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.6cm}p{4.4cm}p{3.4cm}p{3.4cm}@{}}
+\toprule
+意图 & Penumbra & C\# & Python \\
+\midrule
+可恢复失败 & \pn{Result<T, E>} & 返回值 / 异常 & 异常 \\
+可能缺失 & \pn{Option<T>} & \pn{Nullable<T>} / \pn{null} & \pn{None} \\
+传播 & \pn{?} & \pn{throw} & \pn{raise} \\
+就地取默认 & \pn{switch} + \pn{Some/None} & \pn{??} & \pn{or} \\
+捕获 & \pn{try/catch/finally} & 同名 & 同名 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\pn{Option} 与 \pn{Result} 的分工值得单独记：\textbf{能就地处理的缺失用 \pn{Option}，需要调用者决策的失败用 \pn{Result}}。第 14 章的账本解析器就是例子——坏行直接跳过，用 \pn{Option}；文件读不出来，用 \pn{Result}。
+
+一个已知边界：在 \pn{try} 块里直接 \pn{return}，会跳过 \pn{finally}。稳妥写法是先把结果存进变量，出了 \pn{try} 再 \pn{return}。
+
+\section{集合}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.4cm}p{4.6cm}p{3.4cm}p{3.4cm}@{}}
+\toprule
+操作 & Penumbra & C\# & Python \\
+\midrule
+建表 & \pn{List::New()} & \pn{new List<T>()} & \pn{[]} \\
+建字典 & \pn{Dictionary::New()} & \pn{new Dictionary<K,V>()} & \pn{\{\}} \\
+取长度 & \pn{xs.Count()} & \pn{xs.Count} & \pn{len(xs)} \\
+取元素 & \pn{xs.Get(i)} & \pn{xs[i]} & \pn{xs[i]} \\
+追加 & \pn{xs.Add(v)} & \pn{xs.Add(v)} & \pn{xs.append(v)} \\
+遍历 & \pn{for i in 0..xs.Count()} & \pn{foreach} & \pn{for x in xs} \\
+字典取值 & \pn{m.Get(k)} & \pn{m[k]} & \pn{m[k]} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+两个限制要记住：没有下标语法（必须 \pn{Get}），字典不能直接 \pn{for} 遍历（只能按键取）。这不是遗漏，是当前版本的边界，遇到时改用 \pn{List} 存键。
+
+\section{并发}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{2.6cm}p{4.4cm}p{3.4cm}p{3.4cm}@{}}
+\toprule
+意图 & Penumbra & C\# & Python \\
+\midrule
+声明异步 & \pn{async fn} & \pn{async Task} & \pn{async def} \\
+等待 & \pn{await t} & \pn{await t} & \pn{await t} \\
+超时 & \pn{await t within 100} & \pn{WaitAsync} & \pn{asyncio.wait\_for} \\
+取消 & \pn{cancel t} & \pn{CancellationToken} & \pn{task.cancel()} \\
+调度 & 单线程协作式队列 & 线程池 & 事件循环 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+关键差别：Penumbra 的调度器是\textbf{单线程、协作式}的，只在 \pn{await} 处切换。所以两段“各睡 10 毫秒”的任务，总耗时约 20 毫秒，而不是像真并发那样 10 毫秒。它的价值在于“不阻塞界面”，不是“压满多核”。
+
+\section{一段同样的程序}
+
+同一个“把摄氏度转成华氏度并打印”的小程序，三种写法放在一起，差别一目了然。
+
+\begin{code}
+// Penumbra
+fn Main() -> Result<(), WinError> {
+    let c: int32 = 100;
+    let f: int32 = c * 9 / 5 + 32;
+    con.WriteLineInt(f);
+    return Ok(());
+}
+\end{code}
+
+\begin{code}
+// C#
+static void Main() {
+    int c = 100;
+    int f = c * 9 / 5 + 32;
+    Console.WriteLine(f);
+}
+\end{code}
+
+\begin{code}
+# Python
+c = 100
+f = c * 9 // 5 + 32
+print(f)
+\end{code}
+
+三者的差别集中在三处：Penumbra 的 \pn{Main} 必须返回 \pn{Result}；整数除法在 Penumbra 与 C\# 里是截断，Python 要用 \pn{//}；输出整数有专门的 \pn{WriteLineInt}，因为 \pn{WriteLine} 只收 \pn{WStr}。
+
+\begin{tip}[迁移检查清单]
+从 C\# 迁过来时，按这个顺序自查：类型名宽度对不对、\pn{let} 有没有漏类型、字符串有没有用 \pn{+}、结构体赋值是不是误以为复制、\pn{using} 的生命周期是不是跨了函数、\pn{?} 有没有用在返回类型不匹配的函数里。六条对上，八成代码就能编过。
+\end{tip}
+
