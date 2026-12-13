@@ -462,18 +462,28 @@ function Assert-Output([string]$Path, [string]$Label) {
 
 # ---------------------------------------------------------------- 各组件
 
+function Get-RuntimeDll {
+    # cargo 正常会把 cdylib 抬到 release\ 根下；但如果根下那份被删过、
+    # 而依赖产物还在，cargo 会认为“已是最新”而不补抬。这里回退到 deps\。
+    $rootDll = Join-Path $MainTarget "$ProfileDir\pnb_runtime.dll"
+    if (Test-Path -LiteralPath $rootDll) { return Get-Item -LiteralPath $rootDll }
+    $depDll = Join-Path $MainTarget "$ProfileDir\deps\pnb_runtime.dll"
+    if (Test-Path -LiteralPath $depDll) { return Get-Item -LiteralPath $depDll }
+    return $null
+}
+
 function Build-Pnb {
     $t = Invoke-CargoBuild -Manifest $MainCargo -TargetDir $MainTarget -CargoArgs @('--bin', 'pnb') -Label 'pnb'
     $exe = Assert-Output (Join-Path $MainTarget "$ProfileDir\pnb.exe") 'pnb'
-    $dll = Join-Path $MainTarget "$ProfileDir\pnb_runtime.dll"
-    return @{ Time = $t; Files = @($exe, (Get-Item -LiteralPath $dll -ErrorAction SilentlyContinue)) }
+    $dll = Get-RuntimeDll
+    return @{ Time = $t; Files = @($exe, $dll) }
 }
 
 function Build-Antumbra {
     $t = Invoke-CargoBuild -Manifest $MainCargo -TargetDir $MainTarget -CargoArgs @('--bin', 'antumbra') -Label 'antumbra'
     $exe = Assert-Output (Join-Path $MainTarget "$ProfileDir\antumbra.exe") 'antumbra'
-    $dll = Join-Path $MainTarget "$ProfileDir\pnb_runtime.dll"
-    return @{ Time = $t; Files = @($exe, (Get-Item -LiteralPath $dll -ErrorAction SilentlyContinue)) }
+    $dll = Get-RuntimeDll
+    return @{ Time = $t; Files = @($exe, $dll) }
 }
 
 function Build-Facula {
@@ -575,6 +585,9 @@ function New-PackageLayout {
     # 安装脚本里的版本号跟随实际版本，避免注册表里永远写 1.0.0
     $postInstall = Join-Path $Root 'post-install.ps1'
     if (Test-Path -LiteralPath $postInstall) {
+        # .NET 的 File.WriteAllText 按进程工作目录解析相对路径，
+        # 不认 PowerShell 的当前位置；这里先钉成绝对路径再写。
+        $postInstall = (Resolve-Path -LiteralPath $postInstall).Path
         $text = Get-Content -LiteralPath $postInstall -Raw
         $text = $text -replace "\`$version = '1\.0\.0'", "`$version = '$ProjectVersion'"
         [System.IO.File]::WriteAllText($postInstall, $text, (New-Object System.Text.UTF8Encoding($true)))
@@ -605,6 +618,9 @@ function Test-StudioLayout {
     param([string]$Root)
 
     Write-Step '自检 Studio（位置与运行连接）'
+    # 后面要 Push-Location 进 Studio 跑自检，这里先把相对路径钉成绝对，
+    # 否则 $pnb 会按切换后的目录再解析一次。
+    $Root = (Resolve-Path -LiteralPath $Root).Path
     $layoutBin = Join-Path $Root 'bin'
     $required = @{
         'pnb.exe'          = 1MB
