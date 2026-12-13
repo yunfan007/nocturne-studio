@@ -3,8 +3,8 @@
 **一套从编译器一直写到窗口标题栏的 Windows 开发工作台。**
 没有 Electron，没有 .NET 运行时，没有 Python 解释器垫底——编译器、IDE、文件管理器全是原生 x64 程序，装完就能跑。
 
-[![Release](https://img.shields.io/badge/release-1.1.2-4f7cff)](../../releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2b2b2b)](../../releases)
+[![Release](https://img.shields.io/badge/release-1.1.2-4f7cff)](releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2b2b2b)](releases)
 [![License](https://img.shields.io/badge/license-DOCA%201.0-8a6cff)](LICENSE.md)
 
 ---
@@ -64,7 +64,7 @@ space demo {
 
 ## 安装
 
-到 [Releases](../../releases) 下载 `AntumbraStudio-1.1.2-Setup.exe`，双击安装。安装器是单文件、无依赖的，装完在开始菜单里能找到 IDE、编译器与 Facula。
+到 [Releases](releases) 下载 `AntumbraStudio-1.1.2-Setup.exe`，双击安装。安装器是单文件、无依赖的，装完在开始菜单里能找到 IDE、编译器与 Facula。
 
 想先看文档：`Penumbra-Tutorial-1.1.2.pdf` 与语言规范一起放在发行版附件里。
 
@@ -161,3 +161,4 @@ artifacts/              只放最新一版编译产物
 ## 许可
 
 授权条款见 [LICENSE.md](LICENSE.md)（Dfrisc Open Content Agreement 1.0）。使用前请读一遍：它不是 MIT，也不是 Apache。
+
