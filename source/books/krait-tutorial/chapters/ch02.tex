@@ -1,0 +1,158 @@
+\chapter{变量、类型与运算}\label{ch02}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 分清 \pn{int}、\pn{float}、\pn{bool}、\pn{str} 四种常用类型。
+  \item 知道整数除法、取模、类型转换的真实结果。
+  \item 学会用 \pn{as} 做窄化，并理解它切掉了什么。
+\end{itemize}
+\end{objectives}
+
+\section{声明变量的两种写法}
+
+Krait 允许两种声明：
+
+\begin{code}
+int a = 7;        // 类型在前，名字在后
+a := 8;           // 推导写法，只能用于第一次声明
+\end{code}
+
+本书统一用第一种。原因很实际：\pn{:=} 在阅读时看不出类型，尤其当右边是函数调用时，读者得跳过去看返回类型。类型写在前面，一眼就知道这个变量能装什么。
+
+变量默认是可变的，没有 \pn{final} 或 \pn{const} 局部变量。要常量就写在空间层：\pn{const int MAX = 10;}。
+
+\section{四种常用类型}
+
+\begin{center}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+类型 & 宽度 & 字面量 & 说明 \\
+\midrule
+\pn{int} & 64 位有符号 & \pn{42}、\pn{-7} & 默认整数类型，没有 \pn{long} \\
+\pn{int32} & 32 位有符号 & 需转换 & 接系统接口时用 \\
+\pn{float} & 64 位 & \pn{3.5} & 默认浮点类型 \\
+\pn{bool} & 1 位语义 & \pn{true}、\pn{false} & 不能当整数用 \\
+\pn{str} & 变长 & \pn{"abc"} & UTF-8 字符串 \\
+\pn{char} & 1 个字符 & \pn{'a'} & 与 \pn{str} 不同 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Krait 的整数家族还有 \pn{int8}、\pn{int16}、\pn{uint8}、\pn{uint32} 等，规则和 \pn{int32} 一样：只在需要固定宽度时用，日常写 \pn{int}。
+
+\section{算术的真实结果}
+
+整数除法向零截断，取模的符号跟着被除数——这两条和 C 一样，和 Python 不一样。程序 2-1 把容易错的地方一次跑完。
+
+\begin{program}{程序 2-1 整数、浮点与转换}
+space K02 {
+    def main() returns void {
+        int a = 7;
+        int b = 2;
+        print(a / b);
+        print(a % b);
+        float g = 7.0 / 2.0;
+        print(g);
+        print(Math.floor(g));
+        print(Math.round(g));
+        print(Math.max(a, b));
+        int big = 300;
+        int8 small = big as int8;
+        print(small);
+        print(a.toString());
+        print("42".to_int());
+    }
+}
+\end{program}
+
+真实输出，一行一个：
+
+\begin{code}
+3
+1
+3.5
+3
+4
+7
+44
+7
+42
+\end{code}
+
+逐条解释：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \pn{7 / 2} 得 \pn{3}。整数除法不四舍五入，直接砍掉小数。
+  \item \pn{7 % 2} 得 \pn{1}。负数时结果跟着被除数走：\pn{-7 % 2} 是 \pn{-1}。
+  \item \pn{7.0 / 2.0} 得 \pn{3.5}。只要有一个操作数是 \pn{float}，整个表达式就是浮点。
+  \item \pn{Math.floor} 向下取整得 \pn{3}，\pn{Math.round} 四舍五入得 \pn{4}。二者都返回 \pn{int}，可以直接参与整数运算。
+  \item \pn{300 as int8} 得 \pn{44}。\pn{int8} 只有 8 位，300 的二进制是 \pn{1 0010 1100}，留下低 8 位 \pn{0010 1100} 就是 44。\textbf{窄化不报错，只截断}，这是最容易埋雷的地方。
+  \item \pn{a.toString()} 与 \pn{"42".to\_int()} 是两个方向的转换。前者是所有类型都有的方法，后者只对 \pn{str} 有效；解析失败会抛 \pn{FormatError}，不是返回 0。
+\end{itemize}
+
+\begin{warn}[窄化是静默的]
+\pn{300 as int8} 不会报错，也不会有警告。如果你真需要“装不下就报错”，得自己写检查：先比较范围，再 \pn{as}。否则程序会在某个输入上悄悄算错，而且错得很像真的。
+\end{warn}
+
+\section{运算符与优先级}
+
+优先级从高到低：
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+级别 & 运算符 \\
+\midrule
+1 & \pn{()}、\pn{[]}、成员访问 \pn{.}、调用 \\
+2 & 一元 \pn{-}、\pn{!} \\
+3 & \pn{*}、\pn{/}、\pn{\%} \\
+4 & \pn{+}、\pn{-} \\
+5 & \pn{<}、\pn{<=}、\pn{>}、\pn{>=} \\
+6 & \pn{==}、\pn{!=} \\
+7 & \pn{\&\&} \\
+8 & \pn{||} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+不确定就加括号。Krait 没有“用括号会被认为不专业”的文化，读代码的人更希望一眼看懂。
+
+\section{真值与比较}
+
+\pn{if} 的条件必须是 \pn{bool}。Krait 不做“非零即真”的隐式转换：\pn{if (1) \{ \}} 是类型错误，必须写 \pn{if (1 != 0)}。这条限制挡住了一整类“把赋值写进条件”的 bug。
+
+比较两个字符串用 \pn{==}，比的是内容不是地址：
+
+\begin{code}
+str a = "ab";
+str b = "a" + "b";
+print(a == b);
+\end{code}
+
+输出 \pn{true}。字符串在 Krait 里是不可变值，\pn{+} 生成新串，比较按内容逐字节比。
+
+\begin{qa}
+  \item[为什么 \pn{int} 是 64 位？]
+  因为 Krait 的目标平台是 64 位 Windows，指针宽度就是 64 位。默认整数和指针同宽，做系统编程时少一层转换。
+  \item[\pn{float} 和 \pn{float32} 怎么选？]
+  默认 \pn{float}。只有对接只收 32 位浮点的外部接口时才用 \pn{float32}，精度损失是真实的。
+  \item[有没有无符号的默认类型？]
+  没有。日常用 \pn{int}，需要位运算语义时再显式写 \pn{uint32}。
+\end{qa}
+
+\begin{projects}
+  \item 写一个程序，验证 \pn{-7 / 2} 与 \pn{-7 % 2} 的结果，和你预期的对比。
+  \item 用 \pn{as} 把 128 转成 \pn{int8}，看看得到什么，再解释为什么。
+  \item 让 \pn{Math.round(2.5)} 与 \pn{Math.round(-2.5)} 各跑一次，记录结果。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item \pn{int} 是 64 位，\pn{float} 是 64 位；固定宽度写 \pn{int32}、\pn{float32}。
+  \item 整数除法截断、取模跟随被除数；混入 \pn{float} 才做浮点运算。
+  \item \pn{as} 窄化静默截断，需要范围检查就自己写。
+  \item 条件必须是 \pn{bool}，没有“非零即真”。
+\end{itemize}
+\end{summary}

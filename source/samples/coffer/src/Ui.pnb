@@ -1,0 +1,165 @@
+namespace coffer.ui;
+
+// 界面骨架：一套绝对布局，坐标全部由 Coffer 1.1.0 的 MainForm.Designer.cs 换算，
+// 再按参考截图实测微调（组框左边 197、上边 41、宽 1008）。
+//
+// 原程序用 TabControl + GroupBox 做容器，这里拍平成主窗口的子控件：
+// 页面切换靠 Form.ShowPage 整组显隐，组框只当画框用（不再嵌套子控件）。
+// 因为子控件不属于组框，组内各行的坐标要自己加上组框原点，
+// 这就是 GroupTop / GX / GY 的用处——改版式只改这里。
+
+using penumbra.text as txt;
+using System.Windows.Forms as wf;
+
+// 内容页原点（客户端坐标）。
+const int32 PAGE_X = 180;
+const int32 PAGE_Y = 7;
+
+// 组框在页内的左边距恒定 16，上边距各页不同。
+const int32 GROUP_LEFT = 16;
+const int32 GROUP_TOP_ENC = 34;
+const int32 GROUP_TOP_DEC = 34;
+const int32 GROUP_TOP_ARC = 84;
+const int32 GROUP_TOP_ABT = 122;
+
+const int32 C_SURFACE = 0xF0F0F0;
+const int32 C_PANEL = 0xFFFFFF;
+const int32 C_TEXT = 0x1F2328;
+const int32 C_MUTED = 0x6D6D6D;
+const int32 C_ACCENT = 0x1B3A5C;
+const int32 C_LINE = 0xD0D0D0;
+
+// 页面编号：0 加密 / 1 解密 / 2 打包解包 / 3 关于
+const int32 PAGE_ENC = 0;
+const int32 PAGE_DEC = 1;
+const int32 PAGE_ARC = 2;
+const int32 PAGE_ABT = 3;
+
+// 组内一行的纵向位置（设计器原值，行距 56）。
+const int32 ROW_FILES = 40;
+const int32 ROW_FILES_NOTE = 70;
+const int32 ROW_OUTPUT = 96;
+const int32 ROW_OUTPUT_NOTE = 126;
+const int32 ROW_PASSWORD = 152;
+const int32 ROW_PASSWORD_NOTE = 182;
+const int32 ROW_CONFIRM = 208;
+const int32 ROW_EXPIRY = 264;
+const int32 ROW_EXPIRY_NOTE = 294;
+
+// 组内列：标签列 0 起宽 92，输入列 100 起宽 840，浏览按钮贴右端（876 起宽 64）。
+const int32 COL_LABEL = 0;
+const int32 COL_FIELD = 100;
+const int32 FIELD_W = 768;
+const int32 SECRET_W = 700;
+const int32 BROWSE_W = 64;
+const int32 BROWSE_OFFSET = 776;
+const int32 ROW_H = 28;
+
+int32 GroupTop(int32 page) {
+    if (page == PAGE_ENC) {
+        return GROUP_TOP_ENC;
+    }
+    if (page == PAGE_DEC) {
+        return GROUP_TOP_DEC;
+    }
+    if (page == PAGE_ARC) {
+        return GROUP_TOP_ARC;
+    }
+    return GROUP_TOP_ABT;
+}
+
+/// 组内坐标 → 页内横坐标。
+int32 GX(int32 px) {
+    PAGE_X + GROUP_LEFT + px
+}
+
+/// 组内坐标 → 客户端纵坐标。
+int32 GY(int32 page, int32 py) {
+    PAGE_Y + GroupTop(page) + py
+}
+
+// ── 组内元件 ──────────────────────────────────────────────────────────────
+
+/// 行标签：组内左侧 92 宽。
+Control RowLabel(Form f, WStr name, WStr text, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddLabel(move name, move text, GX(px), GY(page, py), 92, 20);
+    c.SetPage(page);
+    c.SetColors(C_TEXT);
+    c
+}
+
+/// 行下方的小字注释：比正文浅一档。
+Control Note(Form f, WStr name, WStr text, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddLabel(move name, move text, GX(px), GY(page, py), FIELD_W, 18);
+    c.SetPage(page);
+    c.SetColors(C_MUTED);
+    c
+}
+
+/// 输入框：组内 100 起，宽 768（原版把“浏览…”按钮画在 840 宽的壳里）。
+Control Field(Form f, WStr name, WStr text, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddTextBox(move name, move text, GX(px), GY(page, py), FIELD_W, ROW_H);
+    c.SetPage(page);
+    c
+}
+
+/// 密码框：宽 700，右侧留出“显示”复选框。
+Control Secret(Form f, WStr name, WStr text, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddPasswordBox(move name, move text, GX(px), GY(page, py), SECRET_W, ROW_H);
+    c.SetPage(page);
+    c
+}
+
+/// 浏览按钮：贴在输入框右端（组内 876 起，宽 64）。
+Control BrowseButton(Form f, WStr name, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddButton(move name, w"浏览…", GX(px), GY(page, py), BROWSE_W, ROW_H);
+    c.SetPage(page);
+    c
+}
+
+/// 组内复选框（显示 / 永不过期 / 覆盖同名文件）。
+Control Check(Form f, WStr name, WStr text, int32 page, int32 px, int32 py, int32 width) {
+    let c: Control = f.AddCheckBox(move name, move text, GX(px), GY(page, py), width, 22);
+    c.SetPage(page);
+    c.SetColors(C_TEXT);
+    c
+}
+
+// ── 页内元件（不在组框里） ────────────────────────────────────────────────
+
+/// 页级文字：标题提示、格式行、进度说明。
+Control PageText(Form f, WStr name, WStr text, int32 page, int32 px, int32 py, int32 width) {
+    let c: Control = f.AddLabel(move name, move text, PAGE_X + px, PAGE_Y + py, width, 18);
+    c.SetPage(page);
+    c.SetColors(C_MUTED);
+    c
+}
+
+/// 页级按钮：清空 / 取消 / 主按钮，位于组框之下的操作行。
+Control FooterButton(Form f, WStr name, WStr text, int32 page, int32 px, int32 py, int32 width) {
+    let c: Control = f.AddButton(move name, move text, PAGE_X + px, PAGE_Y + py, width, ROW_H);
+    c.SetPage(page);
+    c
+}
+
+/// 组框本身：只当画框，不带子控件。
+Control GroupFrame(Form f, WStr name, WStr text, int32 page, int32 width, int32 height) {
+    let c: Control = f.AddGroupBox(
+        move name,
+        move text,
+        PAGE_X + GROUP_LEFT,
+        PAGE_Y + GroupTop(page),
+        width,
+        height
+    );
+    c.SetPage(page);
+    c
+}
+
+/// 分组标题（组框外的“操作”那一列）。
+Control GroupTitle(Form f, WStr name, WStr text, int32 page, int32 px, int32 py) {
+    let c: Control = f.AddLabel(move name, move text, PAGE_X + px, PAGE_Y + py, 92, 20);
+    c.SetPage(page);
+    c.SetColors(C_TEXT);
+    c
+}

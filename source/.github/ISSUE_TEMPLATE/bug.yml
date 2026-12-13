@@ -1,0 +1,67 @@
+name: Bug 报告
+description: 报一个能复现的问题（编译期错误、运行结果不对、IDE 崩了）
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报 bug。为了让问题能被**复现**而不是只被"相信"，请尽量把下面几项填全。
+        能贴最小复现的 `.pnb` / `.krt` 源码，比十行描述有用。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的部分
+      options:
+        - pnb 编译器（check / build / link）
+        - pnb 运行期（run / debug / 字节码 VM）
+        - 原生汇编后端（--backend native）
+        - C ABI / DLL 导入（cabi / dll import / extern）
+        - 混淆器（obfuscate）
+        - Antumbra IDE
+        - Krait（kc / VM / molt 迁移）
+        - 其它
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: `pnb --version` 或安装包版本号（例如 1.0.0 / 1.1.0-dev）
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 最小复现
+      description: 源码 + 完整命令行 + 期望结果 + 实际结果
+      placeholder: |
+        源码：
+        ```pnb
+        namespace demo;
+        fn Main() -> int32 { return 0; }
+        ```
+        命令：pnb run demo\main.pnb
+        期望：打印 0
+        实际：error[PN-xxx] …
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境
+      description: Windows 版本 / CPU 架构 / 是否开启 DPI 缩放 / 是否在纯净机器上复现
+      placeholder: Windows 11 24H2 x64，125% 缩放，纯净目录同样复现
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充
+      description: 崩溃请附 `%LOCALAPPDATA%\Antumbra\crash-*.log`（IDE 会自动落盘，不联网）
+    validations:
+      required: false

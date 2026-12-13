@@ -1,0 +1,164 @@
+\chapter{函数}\label{ch05}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 会定义、调用、递归。
+  \item 掌握重载、默认参数、可变参数三件套。
+  \item 知道参数是按值传还是按引用传。
+\end{itemize}
+\end{objectives}
+
+\section{定义与调用}
+
+函数的骨架是 \pn{def 名字(类型 参数, ...) returns 类型 \{ ... \}}。返回值必须写，哪怕没有东西可返回也要写 \pn{returns void}。函数体最后一行不会自动成为返回值，必须显式 \pn{return}。
+
+\begin{program}{程序 5-1 斐波那契与问候}
+space K05 {
+    def fib(int n) returns int {
+        if n < 2 {
+            return n;
+        }
+        return fib(n - 1) + fib(n - 2);
+    }
+
+    def greet(str name) returns str {
+        return "你好，" + name;
+    }
+
+    def greet(str name, int level) returns str {
+        return $"你好，{name}（Lv.{level}）";
+    }
+
+    def sum(int... xs) returns int {
+        int total = 0;
+        for int i = 0; i < xs.count; i++ {
+            total += xs[i];
+        }
+        return total;
+    }
+
+    def tag(str name, int level = 0) returns str {
+        return $"[{level}] {name}";
+    }
+
+    def main() returns void {
+        for int i = 0; i < 8; i++ {
+            print(fib(i));
+        }
+        print(greet("Ada"));
+        print(greet("Ada", 3));
+        print(sum(1, 2, 3, 4));
+        print(tag("新兵"));
+        print(tag("老兵", 9));
+    }
+}
+\end{program}
+
+输出：
+
+\begin{code}
+0
+1
+1
+2
+3
+5
+8
+13
+你好，Ada
+你好，Ada（Lv.3）
+10
+[0] 新兵
+[9] 老兵
+\end{code}
+
+\section{重载}
+
+同名函数靠参数类型或个数区分。\pn{greet} 有两个版本：一个收 \pn{str}，一个收 \pn{str} 和 \pn{int}。编译器按实参挑选。
+
+重载的规则很朴素：\textbf{参数类型序列不同}才算不同函数。返回类型不同不算，参数名不同也不算。所以下面两个是同一个函数，会报重复定义：
+
+\begin{code}
+def f(int a) returns int { return a; }
+def f(int b) returns int { return b + 1; }
+\end{code}
+
+\section{默认参数与可变参数}
+
+\pn{int level = 0} 是默认参数，调用时可以不给。默认值必须是编译期常量，不能写成 \pn{level = Time.now()}。
+
+\pn{int... xs} 是可变参数，函数里当列表用：\pn{xs.count} 取个数，\pn{xs[i]} 取元素。可变参数只能放在参数表最后。
+
+两个特性不要混用：\pn{def f(int a = 1, int... rest)} 是合法的，但调用时容易分不清哪个值落到哪，实际项目里建议只用其中一种。
+
+\section{递归与栈}
+
+\pn{fib} 是最直白的递归，但它重复计算严重：\pn{fib(30)} 要算上百万次。真实项目里要么加缓存，要么改写成循环。递归适合“问题天然分成同样形状的子问题”的场景，比如遍历目录树、解析嵌套结构。
+
+Krait 没有尾调用优化，递归深度受线程栈限制。深递归（几万层）会栈溢出，这种场合必须改成显式栈或循环。
+
+\section{参数是怎么传的}
+
+Krait 的参数传递规则按类型分：
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+类型 & 传递方式 & 函数内改动会影响调用方吗 \\
+\midrule
+\pn{int}、\pn{float}、\pn{bool}、\pn{char} & 复制 & 不会 \\
+\pn{str}、\pn{bytes} & 不可变值 & 不会 \\
+\pn{kind} 实例 & 引用（ARC 计数） & 会 \\
+\pn{list}、\pn{dict} & 引用 & 会 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+最后两行是最容易出问题的地方。看这段：
+
+\begin{code}
+def fill(list<int> xs) returns void {
+    xs.push(99);
+}
+
+def main() returns void {
+    list<int> a = [1, 2];
+    fill(a);
+    print(a.count);
+}
+\end{code}
+
+输出是 \pn{3}，不是 \pn{2}。列表是引用，函数里 \pn{push} 会改到调用方那个列表。如果不希望被改，进函数先复制一份：\pn{list<int> copy = List.concat([], xs);}。
+
+\begin{warn}[“按值传”不等于“深拷贝”]
+\pn{kind} 实例按引用传，实例里的列表字段也跟着共享。真要隔离，得自己写 \pn{clone} 方法逐字段复制——Krait 没有自动深拷贝。
+\end{warn}
+
+\begin{pitfall}[忘了 returns void]
+\pn{def fill(list<int> xs) \{ ... \}} 会报 \pn{K-S101}。Krait 不接受省略返回类型，空函数也要写 \pn{returns void}。
+\end{pitfall}
+
+\begin{qa}
+  \item[函数可以定义在 \pn{kind} 外面吗？]
+  可以，空间层的 \pn{def} 就是普通函数。定义在 \pn{kind} 里的是方法，第一个隐式参数是 \pn{self}。
+  \item[能不能返回多个值？]
+  不能直接返回元组。要么定义一个 \pn{kind} 装结果，要么用 \pn{list}。项目里更常见的是定义一个小 \pn{kind}。
+  \item[函数名能叫 \pn{main} 以外的名字吗？]
+  入口必须是 \pn{main}。其它函数随便叫，但别用保留字（\pn{kind}、\pn{match} 等）。
+\end{qa}
+
+\begin{projects}
+  \item 把 \pn{fib} 改成带缓存的版本，用 \pn{dict<int, int>} 存已算过的值。
+  \item 写 \pn{def max3(int a, int b, int c) returns int}，不许用 \pn{Math.max} 两次。
+  \item 写一个函数，接收 \pn{list<int>}，返回一个新列表，元素是原列表的平方，验证原列表没被改动。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item 返回值必须写 \pn{returns}，空函数写 \pn{returns void}，返回值要显式 \pn{return}。
+  \item 重载按参数类型序列区分，返回类型不参与。
+  \item 默认参数、可变参数都能用，但默认值必须是常量。
+  \item 标量与 \pn{str} 按值传；\pn{kind} 实例、\pn{list}、\pn{dict} 按引用传。
+\end{itemize}
+\end{summary}

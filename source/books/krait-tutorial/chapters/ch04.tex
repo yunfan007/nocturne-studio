@@ -1,0 +1,172 @@
+\chapter{分支与循环}\label{ch04}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 写 \pn{if / else if / else}，并知道条件必须是 \pn{bool}。
+  \item 掌握三种循环：\pn{for} 计数、\pn{while} 条件、\pn{for ... in} 遍历。
+  \item 用 \pn{match} 替代长串 \pn{else if}，包括区间匹配。
+\end{itemize}
+\end{objectives}
+
+\section{条件分支}
+
+\pn{if} 后面必须跟一个 \pn{bool} 表达式，并且必须有花括号。Krait 没有“单语句省略花括号”的写法，这是硬规定，不是风格建议：
+
+\begin{code}
+if n < 0 {
+    print("负数");
+} else if n == 0 {
+    print("零");
+} else {
+    print("正数");
+}
+\end{code}
+
+把整段逻辑包成函数，比在 \pn{main} 里摊开更好读：
+
+\begin{program}{程序 4-1 三段分类}
+space K04A {
+    def classify(int n) returns str {
+        if n < 0 {
+            return "负数";
+        } else if n == 0 {
+            return "零";
+        } else {
+            return "正数";
+        }
+    }
+
+    def main() returns void {
+        print(classify(-5));
+        print(classify(0));
+        print(classify(9));
+    }
+}
+\end{program}
+
+输出 \pn{负数}、\pn{零}、\pn{正数}。注意每个分支都 \pn{return}，函数末尾没有兜底 \pn{return}——编译器能看出所有路径都返回了，不会报“缺少返回值”。
+
+\section{三种循环}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+写法 & 用途 & 例子 \\
+\midrule
+\pn{for int i = 0; i < n; i++} & 计数 & 跑固定次数 \\
+\pn{while cond} & 条件 & 不知道要跑几次 \\
+\pn{for x in xs} & 遍历 & 列表、字典的键 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+第三种最容易出错：\pn{for} 后面只能写“名字 in 表达式”，不能写类型。\pn{for str p in parts} 会报 \pn{K-S101}，正确写法是 \pn{for p in parts}。变量类型由容器元素类型推出来。
+
+程序 4-2 把三种循环放在一个程序里，顺便算一个考拉兹序列。
+
+\begin{program}{程序 4-2 循环与 match}
+space K04B {
+    def main() returns void {
+        for int i = 1; i <= 3; i++ {
+            print($"第 {i} 轮");
+        }
+
+        int n = 27;
+        int steps = 0;
+        while n != 1 {
+            if n % 2 == 0 {
+                n = n / 2;
+            } else {
+                n = n * 3 + 1;
+            }
+            steps++;
+        }
+        print($"考拉兹步数 {steps}");
+
+        match (steps) {
+            0 { print("原地不动"); }
+            1..10 { print("很快"); }
+            else { print("有点长"); }
+        }
+    }
+}
+\end{program}
+
+输出：
+
+\begin{code}
+第 1 轮
+第 2 轮
+第 3 轮
+考拉兹步数 111
+有点长
+\end{code}
+
+27 的考拉兹序列要 111 步才回到 1，这个数字值得记住——它说明“看起来小的输入”也可能跑很久。循环里没有任何输出，所以只看到最后一行结果。
+
+\section{match：比 else if 清楚}
+
+\pn{match} 的语法是 \pn{match (表达式) \{ 模式 \{ 语句 \} ... \}}。它支持四种模式：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 字面量：\pn{200 \{ ... \}}
+  \item 多值：\pn{301, 302 \{ ... \}}，逗号分隔
+  \item 区间：\pn{400..499 \{ ... \}}，含两端
+  \item 兜底：\pn{else \{ ... \}}
+\end{itemize}
+
+\pn{match} 是语句不是表达式，分支里要自己 \pn{return} 或 \pn{print}。这一点和很多现代语言不同，写的时候别指望“最后一个分支的值就是结果”。
+
+\begin{warn}[区间是闭区间]
+\pn{1..10} 包含 1 和 10。从别的语言过来的人常以为上界不含，结果边界值落进了兜底分支。写完拿边界值各测一次。
+\end{warn}
+
+\section{break 与 continue}
+
+两个关键字都在循环内用。\pn{break} 跳出当前层，\pn{continue} 跳到下一轮。Krait 没有带标签的 \pn{break}，要跳出两层循环，只能设一个标志变量：
+
+\begin{code}
+bool done = false;
+for i in xs {
+    for j in ys {
+        if i == j {
+            done = true;
+            break;
+        }
+    }
+    if done {
+        break;
+    }
+}
+\end{code}
+
+这段代码丑，但意图清楚。嵌套超过两层时，更好的办法是把内层抽成函数，用 \pn{return} 直接跳出。
+
+\begin{pitfall}[while 忘记推进]
+\pn{while n != 1} 里如果某个分支没有修改 \pn{n}，循环就永远不会结束。写 \pn{while} 时先问自己：“哪个语句让条件最终变假？”答不上来就先加一个计数器上限，跑通了再删。
+\end{pitfall}
+
+\begin{qa}
+  \item[\pn{if (n)} 行不行？]
+  不行，条件必须是 \pn{bool}。写 \pn{if (n != 0)}。
+  \item[\pn{for} 能倒着数吗？]
+  能，\pn{for int i = n - 1; i >= 0; i--}。注意 \pn{i >= 0} 在无符号类型上恒真，所以别用 \pn{uint} 做倒序下标。
+  \item[\pn{match} 不写 \pn{else} 行吗？]
+  行，但编译器要求覆盖所有可能值；覆盖不全时它会报错，不会静默跳过。
+\end{qa}
+
+\begin{projects}
+  \item 打印 1 到 100 之间的所有素数，用 \pn{while} 和 \pn{for} 各写一遍。
+  \item 用 \pn{match} 把百分制成绩映射成五档，注意 90 和 100 的边界。
+  \item 找出 1 到 1000 里考拉兹步数最多的数。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item 条件必须是 \pn{bool}，分支必须带花括号。
+  \item 三种循环各有适用场景；\pn{for x in xs} 不写元素类型。
+  \item \pn{match} 支持字面量、多值、闭区间与 \pn{else}，是语句不是表达式。
+  \item 没有带标签的 \pn{break}，多层跳出靠标志或抽函数。
+\end{itemize}
+\end{summary}

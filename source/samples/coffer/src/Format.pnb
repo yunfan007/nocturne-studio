@@ -1,0 +1,183 @@
+namespace coffer.format;
+
+// Coffer 文件格式 v1 —— 头部 78 字节 + 文件名，负载是 AES-256-CBC 密文，
+// 末尾追加 32 字节 HMAC-SHA256（覆盖文件头与全部密文）。
+//
+// [0..4)   "COFR"
+// [4]      格式版本 = 1
+// [5]      标志位：bit0 = 永不过期
+// [6..8)   保留
+// [8..16)  明文长度
+// [16..24) 许可到期时间（.NET ticks，永不过期时为 0）
+// [24..40) salt
+// [40..44) PBKDF2 迭代次数
+// [44..60) IV
+// [60..76) 密码校验值（HMAC-SHA256(macKey, "coffer/v1-check" ‖ salt ‖ iv) 取前 16 字节）
+// [76..78) 文件名长度
+// [78..)   文件名 UTF-8
+//
+// 这一层只做纯字节运算，不碰文件、不做 IO：读文件、派生密钥、调度作业都在上层。
+
+using penumbra.bytes as by;
+using penumbra.text as rt;
+
+const int32 FIXED_SIZE = 78;
+const int32 MAX_NAME = 4096;
+const int32 VERSION = 1;
+const int32 FLAG_NEVER_EXPIRES = 1;
+
+const int32 DEFAULT_ITERATIONS = 300000;
+const int32 MIN_ITERATIONS = 50000;
+const int32 MAX_ITERATIONS = 2000000;
+
+// 错误码：与界面上的提示一一对应，数值稳定，便于日志比对。
+const int32 E_INVALID = 1;
+const int32 E_VERSION = 2;
+const int32 E_CORRUPT = 3;
+const int32 E_WRONG_PASSWORD = 4;
+const int32 E_EXPIRED = 5;
+
+local struct Info {
+    version: int32,
+    flags: int32,
+    plain_length: uint,
+    expires_ticks: uint,
+    iterations: int32,
+    name_length: int32,
+    total_length: int32
+}
+
+bool NeverExpires(Info info) {
+    return (info.flags % 2) == 1;
+}
+
+uint CipherLength(uint plainLength) {
+    return (plainLength / 16 + 1) * 16;
+}
+
+// .NET ticks（100ns，0001-01-01 起）与 Unix 毫秒互转。
+int TicksToUnixMs(uint ticks) {
+    return (ticks / 10000) as int - 62135596800000;
+}
+
+uint UnixMsToTicks(int ms) {
+    return ((ms + 62135596800000) as uint) * 10000;
+}
+
+bool MagicOk(BytesMut raw) {
+    if (rt.BufferLen(move raw) < 4) {
+        return false;
+    }
+    if (by.ByteAt(move raw, 0) != 67) {
+        return false;
+    }
+    if (by.ByteAt(move raw, 1) != 79) {
+        return false;
+    }
+    if (by.ByteAt(move raw, 2) != 70) {
+        return false;
+    }
+    if (by.ByteAt(move raw, 3) != 82) {
+        return false;
+    }
+    return true;
+}
+
+// 解析固定 78 字节；文件名长度合法性在这里就要判掉，
+// 否则上层会拿着一个荒谬的长度去读文件。
+Result<Info, int32> Parse(BytesMut raw) {
+    if (rt.BufferLen(move raw) < 78) {
+        return Err(E_INVALID);
+    }
+    if (!MagicOk(move raw)) {
+        return Err(E_INVALID);
+    }
+    let version: int32 = by.ByteAt(move raw, 4) as int32;
+    if (version != VERSION) {
+        return Err(E_VERSION);
+    }
+    let flags: int32 = by.ByteAt(move raw, 5) as int32;
+    if (flags > 1) {
+        return Err(E_INVALID);
+    }
+    let plain: uint = by.GetU64(move raw, 8);
+    let expires: uint = by.GetU64(move raw, 16);
+    let iterations: int32 = by.GetU32(move raw, 40) as int32;
+    let nameLength: int32 = by.GetU16(move raw, 76) as int32;
+    if (nameLength <= 0 || nameLength > MAX_NAME) {
+        return Err(E_INVALID);
+    }
+    if (iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+        return Err(E_INVALID);
+    }
+    if ((flags % 2) == 0 && expires == 0) {
+        return Err(E_INVALID);
+    }
+    return Ok(Info {
+        version = version,
+        flags = flags,
+        plain_length = plain,
+        expires_ticks = expires,
+        iterations = iterations,
+        name_length = nameLength,
+        total_length = FIXED_SIZE + nameLength
+    });
+}
+
+BytesMut SaltOf(BytesMut raw) {
+    return by.Slice(move raw, 24, 16);
+}
+
+BytesMut IvOf(BytesMut raw) {
+    return by.Slice(move raw, 44, 16);
+}
+
+BytesMut KeyCheckOf(BytesMut raw) {
+    return by.Slice(move raw, 60, 16);
+}
+
+WStr NameOf(BytesMut raw, int32 nameLength) {
+    let nameBytes: BytesMut = by.Slice(move raw, 78, nameLength as uint);
+    return rt.DecodeUtf8(move nameBytes, nameLength as uint32);
+}
+
+// 组装文件头。salt / iv / keyCheck 由上层用 CNG 生成后传进来。
+BytesMut Serialize(
+    uint plainLength,
+    bool neverExpires,
+    uint expiresTicks,
+    BytesMut salt,
+    int32 iterations,
+    BytesMut iv,
+    BytesMut keyCheck,
+    WStr fileName
+) {
+    let nameBytes: BytesMut = rt.EncodeUtf8(move fileName);
+    let nameLength: int32 = rt.BufferLen(move nameBytes) as int32;
+    let total: int32 = FIXED_SIZE + nameLength;
+    let buf: BytesMut = by.Zeroed(total as uint);
+
+    by.SetByte(move buf, 0, 67);
+    by.SetByte(move buf, 1, 79);
+    by.SetByte(move buf, 2, 70);
+    by.SetByte(move buf, 3, 82);
+    by.SetByte(move buf, 4, VERSION as uint32);
+    let flagByte: int32 = 0;
+    if (neverExpires) {
+        flagByte = FLAG_NEVER_EXPIRES;
+    }
+    by.SetByte(move buf, 5, flagByte as uint32);
+    by.PutU64(move buf, 8, plainLength);
+    let storedExpiry: uint = 0;
+    if (!neverExpires) {
+        storedExpiry = expiresTicks;
+    }
+    by.PutU64(move buf, 16, storedExpiry);
+    by.WriteInto(move buf, move salt, 24);
+    by.PutU32(move buf, 40, iterations as uint32);
+    by.WriteInto(move buf, move iv, 44);
+    by.WriteInto(move buf, move keyCheck, 60);
+    by.PutU16(move buf, 76, nameLength as uint16);
+    by.WriteInto(move buf, move nameBytes, 78);
+    return buf;
+}

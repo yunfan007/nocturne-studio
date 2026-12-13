@@ -1,0 +1,40 @@
+# Penumbra project file
+# Coffer 密匣（Penumbra 复刻版）
+
+[project]
+name = "Coffer"
+entry = "src/Main.pnb"
+default_config = "Debug"
+emit_exe = true
+
+backend = "vm"
+
+allow_unsafe = false
+
+kind = "exe"
+
+[references]
+libs = []
+
+[paths]
+sources = ["src"]
+exclude = ["target", "build", "dev"]
+bcl = "../../src/bcl"
+proj = "../../proj"
+output = "build"
+wbl = ""
+
+[compiler]
+path = ""
+
+[modules]
+files = ["src/Format.pnb", "src/Vault.pnb", "src/Ui.pnb"]
+
+[run]
+function = ""
+
+[configurations.Debug]
+output = "build/debug"
+
+[configurations.Release]
+output = "build/release"

@@ -1,0 +1,960 @@
+namespace coffer.main;
+
+// Coffer 密匣（Penumbra 复刻）——入口、界面装配、事件泵、加密/解密/打包流程。
+//
+// 结构说明：
+// * 界面线程只跑 VM；加解密在 penumbra.jobs 的工作线程上，进度靠窗口消息回来；
+// * 窗口过程是自由函数，拿不到 Main 的栈，所以它只 `app.Push` 事件，
+//   Main 的消息循环里 `app.Take` 再把事件变成动作——状态全部留在 Main 那一帧；
+// * 所有控件的坐标在 Ui.pnb 里按设计器原值换算。
+
+using coffer.format as fmt;
+using coffer.ui as ui;
+using coffer.vault as vault;
+using penumbra.app as app;
+using penumbra.jobs as jobs;
+using penumbra.os as os;
+using penumbra.path as pth;
+using penumbra.text as txt;
+using System.IO as io;
+using System.Windows.Forms as wf;
+using win.user32 as user;
+
+// 事件码：窗口过程与控件处理器共用一张表。
+const int32 EV_NAV = 1;
+const int32 EV_ENC_BROWSE_SRC = 10;
+const int32 EV_ENC_BROWSE_OUT = 11;
+const int32 EV_ENC_SHOW_PWD = 12;
+const int32 EV_ENC_CLEAR = 13;
+const int32 EV_ENC_CANCEL = 14;
+const int32 EV_ENC_START = 15;
+const int32 EV_DEC_BROWSE_SRC = 20;
+const int32 EV_DEC_BROWSE_OUT = 21;
+const int32 EV_DEC_SHOW_PWD = 22;
+const int32 EV_DEC_CLEAR = 23;
+const int32 EV_DEC_CANCEL = 24;
+const int32 EV_DEC_START = 25;
+const int32 EV_ARC_MODE = 30;
+const int32 EV_ARC_BROWSE_SRC = 31;
+const int32 EV_ARC_BROWSE_OUT = 32;
+const int32 EV_ARC_BROWSE_ZIP = 33;
+const int32 EV_ARC_BROWSE_DST = 34;
+const int32 EV_ARC_CLEAR = 35;
+const int32 EV_ARC_CANCEL = 36;
+const int32 EV_ARC_START = 37;
+const int32 EV_ABT_CLOCK = 40;
+const int32 EV_ABT_OPEN = 41;
+const int32 EV_JOB_PROGRESS = 100;
+const int32 EV_JOB_PHASE = 101;
+const int32 EV_JOB_DONE = 102;
+
+// 作业类别：完成回调要按它说人话。
+const int32 OP_NONE = 0;
+const int32 OP_ENCRYPT = 1;
+const int32 OP_DECRYPT = 2;
+const int32 OP_ZIP = 3;
+const int32 OP_UNZIP = 4;
+
+// ── 窗口过程与控件处理器 ───────────────────────────────────────────────────
+// 全部只做一件事：把事件塞进队列。
+
+void EvNav() { app.Push(EV_NAV, 0); }
+void EvEncSrc() { app.Push(EV_ENC_BROWSE_SRC, 0); }
+void EvEncOut() { app.Push(EV_ENC_BROWSE_OUT, 0); }
+void EvEncShow() { app.Push(EV_ENC_SHOW_PWD, 0); }
+void EvEncClear() { app.Push(EV_ENC_CLEAR, 0); }
+void EvEncCancel() { app.Push(EV_ENC_CANCEL, 0); }
+void EvEncStart() { app.Push(EV_ENC_START, 0); }
+void EvDecSrc() { app.Push(EV_DEC_BROWSE_SRC, 0); }
+void EvDecOut() { app.Push(EV_DEC_BROWSE_OUT, 0); }
+void EvDecShow() { app.Push(EV_DEC_SHOW_PWD, 0); }
+void EvDecClear() { app.Push(EV_DEC_CLEAR, 0); }
+void EvDecCancel() { app.Push(EV_DEC_CANCEL, 0); }
+void EvDecStart() { app.Push(EV_DEC_START, 0); }
+void EvArcMode() { app.Push(EV_ARC_MODE, 0); }
+void EvArcSrc() { app.Push(EV_ARC_BROWSE_SRC, 0); }
+void EvArcOut() { app.Push(EV_ARC_BROWSE_OUT, 0); }
+void EvArcZip() { app.Push(EV_ARC_BROWSE_ZIP, 0); }
+void EvArcDst() { app.Push(EV_ARC_BROWSE_DST, 0); }
+void EvArcClear() { app.Push(EV_ARC_CLEAR, 0); }
+void EvArcCancel() { app.Push(EV_ARC_CANCEL, 0); }
+void EvArcStart() { app.Push(EV_ARC_START, 0); }
+void EvAbtClock() { app.Push(EV_ABT_CLOCK, 0); }
+void EvAbtOpen() { app.Push(EV_ABT_OPEN, 0); }
+
+// 作业进度/阶段/完成都是 PostMessage 过来的，wParam 是作业号，lParam 是载荷。
+intptr CofferProc(handle<Window> hwnd, int32 msg, uintptr wp, intptr lp) {
+    if (msg == 0x8001) {
+        app.Push(EV_JOB_PROGRESS, lp as int32);
+        return 0;
+    }
+    if (msg == 0x8002) {
+        app.Push(EV_JOB_PHASE, lp as int32);
+        return 0;
+    }
+    if (msg == 0x8003) {
+        app.Push(EV_JOB_DONE, lp as int32);
+        return 0;
+    }
+    return wf.DefaultWndProc(move hwnd, msg, wp, lp);
+}
+
+// ── 控件读写的薄封装 ──────────────────────────────────────────────────────
+
+WStr TextOf(Form f, WStr name) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): c.GetText()
+        case None: w""
+    }
+}
+
+void SetTextOf(Form f, WStr name, WStr text) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): { c.SetText(move text); }
+        case None: { }
+    }
+}
+
+bool CheckedOf(Form f, WStr name) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): c.GetChecked()
+        case None: false
+    }
+}
+
+void SetCheckedOf(Form f, WStr name, bool value) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): { c.SetChecked(value); }
+        case None: { }
+    }
+}
+
+void SetEnabledOf(Form f, WStr name, bool value) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): { c.SetEnabled(value); }
+        case None: { }
+    }
+}
+
+void SetVisibleOf(Form f, WStr name, bool value) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): {
+            if (value) {
+                c.ShowControl();
+            } else {
+                c.HideControl();
+            }
+        }
+        case None: { }
+    }
+}
+
+void SetProgressOf(Form f, WStr name, int32 percent) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): { c.SetProgress(percent); }
+        case None: { }
+    }
+}
+
+/// 许可时间选择器当前值（Unix 毫秒）；控件缺失按 0 处理。
+int ExpiryOf(Form f) {
+    let o: Option<Control> = f.Find(w"e_expiry");
+    switch o {
+        case Some(c): c.GetDateTime()
+        case None: 0
+    }
+}
+
+/// 文件字节数；读不到算 0（界面上只是提示，不参与决策）。
+uint SizeOf(WStr path) {
+    let r: Result<uint, WinError> = io.GetFileSize(move path);
+    switch r {
+        case Ok(v): v
+        case Err(_): 0 as uint
+    }
+}
+
+/// 左栏导航当前页号；控件缺失停在加密页。
+int32 NavIndex(Form f) {
+    let o: Option<Control> = f.Find(w"nav");
+    switch o {
+        case Some(c): c.SelectedIndex()
+        case None: ui.PAGE_ENC
+    }
+}
+
+// ── 界面装配 ──────────────────────────────────────────────────────────────
+
+// ── 界面装配 ──────────────────────────────────────────────────────────────
+
+Form BuildForm() {
+    let f: wf.Form = wf.Form::New(w"⚿ Coffer —— 本地文件保险箱", 1240, 608);
+    f.ApplyTheme(ui.C_SURFACE, ui.C_TEXT, ui.C_ACCENT, 9);
+    f.CenterScreen();
+
+    // 左栏与状态条是白底，内容区是浅灰：#F0F0F0 与 #FFFFFF 的分界就是版式骨架。
+    let rail: Control = f.AddPanel(w"rail", 0, 0, 176, 570);
+    rail.SetFill(ui.C_PANEL);
+    let divider: Control = f.AddPanel(w"divider", 176, 0, 1, 570);
+    divider.SetFill(ui.C_LINE);
+    let statusBar: Control = f.AddPanel(w"statusBar", 0, 522, 1224, 48);
+    statusBar.SetFill(ui.C_PANEL);
+
+    // 左栏导航：编号与页序一致，取 SelectedIndex 就是页号。
+    let nav: Control = f.AddNavigationView(w"nav", 16, 196, 144, 168);
+    nav.SetPage(0 - 1);
+    nav.AddItem(w"加密");
+    nav.AddItem(w"解密");
+    nav.AddItem(w"打包解包");
+    nav.AddItem(w"关于");
+    nav.SetSelectedIndex(0);
+    nav.OnSelectedIndexChanged(callback(EvNav));
+
+    let st1: Control = f.AddLabel(w"statusLeft", w"就绪", 16, 536, 420, 20);
+    st1.SetPage(0 - 1);
+    st1.SetColors(ui.C_TEXT);
+    let st2: Control = f.AddLabel(w"statusRight", w"队列空闲 · Coffer 1.1.0", 860, 536, 348, 20);
+    st2.SetPage(0 - 1);
+    st2.SetColors(ui.C_TEXT);
+
+    BuildEncryptPage(f);
+    BuildDecryptPage(f);
+    BuildArchivePage(f);
+    BuildAboutPage(f);
+
+    f.ShowPage(ui.PAGE_ENC);
+    f
+}
+
+void BuildEncryptPage(Form f) {
+    let p: int32 = ui.PAGE_ENC;
+    ui.PageText(move f, w"e_hint", w"文件在本机完成加密，直接生成 .cfr 容器；不联网、不上传、不保留明文副本。", p, 16, 10, 1008);
+    ui.GroupFrame(move f, w"e_group", w"加密设置", p, 1008, 328);
+
+    ui.RowLabel(move f, w"e_filesLabel", w"待加密文件", p, 0, 44);
+    ui.Field(move f, w"e_files", w"拖拽文件到此处，或点击右侧浏览", p, 100, 40);
+    let b1: Control = ui.BrowseButton(move f, w"e_browseFiles", p, 876, 40);
+    b1.OnClick(callback(EvEncSrc));
+    ui.Note(move f, w"e_filesNote", w"可多选，也可把文件直接拖到输入框", p, 100, 70);
+
+    ui.RowLabel(move f, w"e_outputLabel", w"输出目录", p, 0, 100);
+    ui.Field(move f, w"e_output", w"拖拽文件到此处，或点击右侧浏览", p, 100, 96);
+    let b2: Control = ui.BrowseButton(move f, w"e_browseOutput", p, 876, 96);
+    b2.OnClick(callback(EvEncOut));
+    ui.Note(move f, w"e_outputNote", w"默认与源文件同目录", p, 100, 126);
+
+    ui.RowLabel(move f, w"e_passwordLabel", w"密码", p, 0, 156);
+    ui.Secret(move f, w"e_password", w"", p, 100, 152);
+    let sh1: Control = ui.Check(move f, w"e_showPwd", w"显示", p, 812, 157, 60);
+    sh1.OnClick(callback(EvEncShow));
+    ui.Note(move f, w"e_passwordNote", w"至少 8 位，建议混合大小写、数字与符号", p, 100, 182);
+
+    ui.RowLabel(move f, w"e_confirmLabel", w"确认密码", p, 0, 212);
+    ui.Secret(move f, w"e_confirm", w"", p, 100, 208);
+
+    ui.RowLabel(move f, w"e_expiryLabel", w"许可时间", p, 0, 268);
+    let dp: Control = f.AddDateTimePicker(w"e_expiry", ui.GX(100), ui.GY(p, 264), 420, 28);
+    dp.SetPage(p);
+    dp.SetDateTime((os.NowMs() as int) + 259200000);
+    let nx: Control = ui.Check(move f, w"e_never", w"永不过期", p, 536, 269, 100);
+    nx.SetColors(ui.C_TEXT);
+    ui.Note(move f, w"e_expiryNote", w"到期后即使密码正确也无法解密", p, 100, 294);
+
+    ui.PageText(move f, w"e_meta", w"格式 v1 · AES-256 · HMAC-SHA256 · PBKDF2 300k", p, 16, 376, 700);
+    ui.PageText(move f, w"e_progress", w"", p, 16, 440, 1008);
+
+    let cl: Control = ui.FooterButton(move f, w"e_Clear", w"清空", p, 764, 370, 64);
+    cl.OnClick(callback(EvEncClear));
+    let cn: Control = ui.FooterButton(move f, w"e_Cancel", w"取消", p, 836, 370, 76);
+    cn.OnClick(callback(EvEncCancel));
+    cn.SetEnabled(false);
+    let pr: Control = ui.FooterButton(move f, w"e_Primary", w"开始加密", p, 920, 370, 104);
+    pr.OnClick(callback(EvEncStart));
+}
+
+void BuildDecryptPage(Form f) {
+    let p: int32 = ui.PAGE_DEC;
+    ui.PageText(move f, w"d_hint", w"先校验密码与 HMAC，再校验许可时间；单个文件失败不影响其余文件。", p, 16, 10, 1008);
+    ui.GroupFrame(move f, w"d_group", w"解密设置", p, 1008, 242);
+
+    ui.RowLabel(move f, w"d_filesLabel", w"待解密文件", p, 0, 44);
+    ui.Field(move f, w"d_files", w"拖拽 .cfr 到此处，或点击右侧浏览", p, 100, 40);
+    let b1: Control = ui.BrowseButton(move f, w"d_browseFiles", p, 876, 40);
+    b1.OnClick(callback(EvDecSrc));
+    ui.Note(move f, w"d_filesNote", w"支持多选，可拖拽 .cfr 文件到输入框", p, 100, 70);
+
+    ui.RowLabel(move f, w"d_outputLabel", w"输出目录", p, 0, 100);
+    ui.Field(move f, w"d_output", w"拖拽目录到此处，或点击右侧浏览", p, 100, 96);
+    let b2: Control = ui.BrowseButton(move f, w"d_browseOutput", p, 876, 96);
+    b2.OnClick(callback(EvDecOut));
+    ui.Note(move f, w"d_outputNote", w"默认与加密文件同目录", p, 100, 126);
+
+    ui.RowLabel(move f, w"d_passwordLabel", w"密码", p, 0, 156);
+    ui.Secret(move f, w"d_password", w"", p, 100, 152);
+    let sh1: Control = ui.Check(move f, w"d_showPwd", w"显示", p, 812, 157, 60);
+    sh1.OnClick(callback(EvDecShow));
+    ui.Note(move f, w"d_passwordNote", w"密码不落盘，也不会离开本机", p, 100, 182);
+
+    let ov: Control = ui.Check(move f, w"d_overwrite", w"覆盖同名文件（默认自动改名，不覆盖已有文件）", p, 100, 208, 800);
+    ov.SetColors(ui.C_TEXT);
+
+    ui.PageText(move f, w"d_meta", w"许可时间通过 NTP 校验 · 失败时回退本机时间", p, 16, 290, 700);
+    ui.PageText(move f, w"d_progress", w"", p, 16, 350, 1008);
+
+    let cl: Control = ui.FooterButton(move f, w"d_Clear", w"清空", p, 764, 284, 64);
+    cl.OnClick(callback(EvDecClear));
+    let cn: Control = ui.FooterButton(move f, w"d_Cancel", w"取消", p, 836, 284, 76);
+    cn.OnClick(callback(EvDecCancel));
+    cn.SetEnabled(false);
+    let pr: Control = ui.FooterButton(move f, w"d_Primary", w"开始解密", p, 920, 284, 104);
+    pr.OnClick(callback(EvDecStart));
+}
+
+void BuildArchivePage(Form f) {
+    let p: int32 = ui.PAGE_ARC;
+    ui.PageText(move f, w"a_hint", w"压缩包只用于中转；敏感内容请先加密再打包。", p, 16, 10, 1008);
+    ui.GroupTitle(move f, w"a_modeLabel", w"操作", p, 16, 40);
+    let rz: Control = f.AddRadioButton(w"a_radioZip", w"压缩文件夹", ui.PAGE_X + 116, ui.PAGE_Y + 39, 100, 22);
+    rz.SetPage(p);
+    rz.SetChecked(true);
+    rz.OnClick(callback(EvArcMode));
+    let ru: Control = f.AddRadioButton(w"a_radioUnzip", w"解压 ZIP", ui.PAGE_X + 224, ui.PAGE_Y + 39, 100, 22);
+    ru.SetPage(p);
+    ru.OnClick(callback(EvArcMode));
+
+    ui.GroupFrame(move f, w"arc_zipBox", w"压缩设置", p, 1008, 190);
+    ui.RowLabel(move f, w"a_srcLabel", w"源文件夹", p, 0, 44);
+    ui.Field(move f, w"a_src", w"拖拽目录到此处，或点击右侧浏览", p, 100, 40);
+    let b1: Control = ui.BrowseButton(move f, w"a_browseSrc", p, 876, 40);
+    b1.OnClick(callback(EvArcSrc));
+    ui.Note(move f, w"a_srcNote", w"整个目录连同子目录一起打包", p, 100, 70);
+    ui.RowLabel(move f, w"a_outLabel", w"输出目录", p, 0, 100);
+    ui.Field(move f, w"a_out", w"拖拽目录到此处，或点击右侧浏览", p, 100, 96);
+    let b2: Control = ui.BrowseButton(move f, w"a_browseOut", p, 876, 96);
+    b2.OnClick(callback(EvArcOut));
+    ui.Note(move f, w"a_outNote", w"输出到源文件夹之外，避免把自己打进去", p, 100, 126);
+
+    ui.GroupFrame(move f, w"arc_unzipBox", w"解压设置", p, 1008, 190);
+    ui.RowLabel(move f, w"a_zipLabel", w"压缩包", p, 0, 44);
+    ui.Field(move f, w"a_zip", w"拖拽 .zip 到此处，或点击右侧浏览", p, 100, 40);
+    let b3: Control = ui.BrowseButton(move f, w"a_browseZip", p, 876, 40);
+    b3.OnClick(callback(EvArcZip));
+    ui.Note(move f, w"a_zipNote", w"仅接受 .zip；条目路径越界会被拒绝", p, 100, 70);
+    ui.RowLabel(move f, w"a_dstLabel", w"输出目录", p, 0, 100);
+    ui.Field(move f, w"a_dst", w"拖拽目录到此处，或点击右侧浏览", p, 100, 96);
+    let b4: Control = ui.BrowseButton(move f, w"a_browseDst", p, 876, 96);
+    b4.OnClick(callback(EvArcDst));
+    ui.Note(move f, w"a_dstNote", w"先解到临时目录，校验通过后再合并", p, 100, 126);
+    let ov: Control = ui.Check(move f, w"a_overwrite", w"覆盖同名文件（默认自动改名）", p, 100, 152, 500);
+    ov.SetColors(ui.C_TEXT);
+
+    ui.PageText(move f, w"a_meta", w"ZIP · 保留目录结构 · 防 Zip Slip", p, 16, 292, 700);
+    ui.PageText(move f, w"a_progress", w"", p, 16, 356, 1008);
+
+    let cl: Control = ui.FooterButton(move f, w"a_Clear", w"清空", p, 764, 286, 64);
+    cl.OnClick(callback(EvArcClear));
+    let cn: Control = ui.FooterButton(move f, w"a_Cancel", w"取消", p, 836, 286, 76);
+    cn.OnClick(callback(EvArcCancel));
+    cn.SetEnabled(false);
+    let pr: Control = ui.FooterButton(move f, w"a_Primary", w"开始压缩", p, 920, 286, 104);
+    pr.OnClick(callback(EvArcStart));
+
+    // 默认压缩模式：解压那一组先藏起来。
+    ShowArchiveMode(f, false);
+}
+
+void BuildAboutPage(Form f) {
+    let p: int32 = ui.PAGE_ABT;
+    // 图标：一枚大号锁形。
+    // 注意：Win32 的 STATIC 不会用 WM_CTLCOLORSTATIC 返回的画刷去铺满自己的矩形，
+    // 所以“彩色方块底”这一层在这里做不出来，只能靠字形本身。
+    let gl: Control = f.AddLabel(w"b_icon", w"🔒", ui.PAGE_X + 20, ui.PAGE_Y + 12, 48, 44);
+    gl.SetPage(p);
+    gl.SetColors(ui.C_TEXT);
+    gl.SetFontSize(22);
+    let t: Control = f.AddLabel(w"b_title", w"Coffer 密匣", ui.PAGE_X + 72, ui.PAGE_Y + 12, 400, 28);
+    t.SetPage(p);
+    t.SetColors(ui.C_TEXT);
+    ui.PageText(move f, w"b_version", w"版本 1.1.0 · 2026 年 12 月 6 日 发布 · 免费使用", p, 72, 42, 600);
+    ui.PageText(move f, w"b_intro1", w"Coffer 是一个完全免费的本机文件加密工具，由 Dfrisc 俱乐部科技工作团开发并免费分发，", p, 16, 72, 900);
+    ui.PageText(move f, w"b_intro2", w"供会员与社会各界人士使用。文件只在本机加密与解密：不上传、不注册、不收费、无广告。", p, 16, 94, 900);
+
+    ui.GroupFrame(move f, w"b_infoGroup", w"程序信息", p, 1008, 300);
+    AboutRow(move f, w"b_developer", w"开发者", w"Dfrisc 俱乐部 · 科技工作团", p, 40);
+    AboutRow(move f, w"b_ver", w"版本", w"1.1.0（2026 年 12 月 6 日 发布）", p, 90);
+    AboutRow(move f, w"b_dist", w"发行方式", w"免费分发，可自由复制与转赠，不收取任何费用", p, 140);
+    AboutRow(move f, w"b_env", w"运行环境", w"Windows 10 / 11 · Penumbra VM", p, 190);
+    AboutRow(move f, w"b_copy", w"版权", w"© 2026 Dfrisc 俱乐部 · 免费使用与分发，保留署名", p, 240);
+
+    ui.PageText(move f, w"b_footnote", w"本程序不收集任何个人信息，除校时外不联网；文件损坏、误删或密码遗忘由使用者自行负责。", p, 16, 436, 980);
+    let cb: Control = ui.FooterButton(move f, w"b_clockButton", w"校准时间源", p, 16, 464, 100);
+    cb.OnClick(callback(EvAbtClock));
+    let ob: Control = ui.FooterButton(move f, w"b_openButton", w"打开程序目录", p, 124, 464, 116);
+    ob.OnClick(callback(EvAbtOpen));
+    ui.PageText(move f, w"b_clockStatus", w"时间源：尚未校验", p, 616, 470, 392);
+}
+
+void AboutRow(Form f, WStr key, WStr label, WStr value, int32 page, int32 py) {
+    let lname: WStr = txt.Concat(move key, w"Label");
+    let vname: WStr = txt.Concat(move key, w"Value");
+    ui.RowLabel(move f, move lname, move label, page, 0, py);
+    let v: Control = f.AddLabel(move vname, move value, ui.GX(100), ui.GY(page, py) + 2, 880, 20);
+    v.SetPage(page);
+    v.SetColors(ui.C_TEXT);
+}
+
+// ── 事件处理 ──────────────────────────────────────────────────────────────
+
+/// 状态栏左右两段：左边说这一件事，右边说队列。
+void Status(Form f, WStr left, WStr right) {
+    SetTextOf(move f, w"statusLeft", move left);
+    SetTextOf(move f, w"statusRight", move right);
+}
+
+void RefreshEncMeta(Form f) {
+    let src: WStr = TextOf(move f, w"e_files");
+    if (src.Length() == 0) {
+        SetTextOf(move f, w"e_meta", w"");
+        return;
+    }
+    let size: uint = SizeOf(src);
+    SetTextOf(
+        move f,
+        w"e_meta",
+        txt.Concat(
+            w"待加密：",
+            txt.Concat(pth.BaseName(move src), txt.Concat(w" · ", txt.Concat(txt.IntToWStr(size as int), w" 字节")))
+        )
+    );
+}
+
+void RefreshDecMeta(Form f) {
+    let src: WStr = TextOf(move f, w"d_files");
+    if (src.Length() == 0) {
+        SetTextOf(move f, w"d_meta", w"");
+        return;
+    }
+    let name: Result<WStr, int32> = vault.ReadName(move src);
+    switch name {
+        case Ok(n): SetTextOf(move f, w"d_meta", txt.Concat(w"容器内文件：", move n));
+        case Err(_): SetTextOf(move f, w"d_meta", w"不是有效的 Coffer 容器");
+    }
+}
+
+/// 当前页的进度说明控件名（关于页没有进度）。
+WStr ProgressName(int32 page) {
+    if (page == ui.PAGE_ENC) {
+        return w"e_progress";
+    }
+    if (page == ui.PAGE_DEC) {
+        return w"d_progress";
+    }
+    if (page == ui.PAGE_ARC) {
+        return w"a_progress";
+    }
+    w""
+}
+
+/// 作业阶段（WM_JOB_PHASE 的载荷）→ 人话。
+WStr PhaseText(int32 phase) {
+    if (phase == 1) {
+        return w"正在处理文件…";
+    }
+    if (phase == 2) {
+        return w"正在校验完整性…";
+    }
+    if (phase == 3) {
+        return w"正在写入目标文件…";
+    }
+    w"处理中…"
+}
+
+WStr CompletedText(int32 code) {
+    if (code == 0) {
+        return w"完成";
+    }
+    if (code == jobs.S_CANCELLED) {
+        return w"已取消";
+    }
+    if (code == jobs.S_EXPIRED) {
+        return w"未解密：许可时间已过";
+    }
+    w"失败"
+}
+
+// 输出文件路径：目录 + 主名 + 扩展名；同名时按 (1)(2)… 让开（除非允许覆盖）。
+WStr PickOutput(WStr dir, WStr source, WStr ext, bool overwrite) {
+    let nm: WStr = pth.BaseName(move source);
+    let stem: WStr = pth.Stem(move nm);
+    // 解密时 ext 传空串：容器里存的是带扩展名的原文件名，还原时必须连扩展名一起还，
+    // 否则 “demo.txt” 解出来会变成没有后缀的 “demo”。
+    let suffix: WStr = ext;
+    if (suffix.Length() == 0) {
+        suffix = pth.Ext(move nm);
+    }
+    if (dir.Length() == 0) {
+        return pth.Combine(pth.DirName(move source), txt.Concat(move stem, move suffix));
+    }
+    let base: WStr = pth.Combine(move dir, txt.Concat(move stem, move suffix));
+    if (overwrite) {
+        return base;
+    }
+    let n: int32 = 0;
+    let candidate: WStr = base;
+    while (io.FileExists(move candidate) && n < 500) {
+        n = n + 1;
+        candidate = pth.Combine(
+            move dir,
+            txt.Concat(move stem, txt.Concat(w" (", txt.Concat(txt.IntToWStr(n as int), txt.Concat(w")", move suffix))))
+        );
+        if (dir.Length() == 0) {
+            candidate = pth.Combine(pth.DirName(move source), txt.Concat(move stem, move suffix));
+        }
+    }
+    candidate
+}
+
+// 启动加密：所有校验在提交作业之前做完，作业一旦提交就不再回头改参数。
+int32 StartEncrypt(Form f, uintptr hwnd) {
+    let src: WStr = TextOf(move f, w"e_files");
+    if (src.Length() == 0) {
+        wf.MessageBox::Show(w"请先选择要加密的文件。", w"Coffer", 0x30);
+        return 0;
+    }
+    if (!io.FileExists(move src)) {
+        wf.MessageBox::Show(w"源文件不存在。", w"Coffer", 0x30);
+        return 0;
+    }
+    let pwd: WStr = TextOf(move f, w"e_password");
+    let pwd2: WStr = TextOf(move f, w"e_confirm");
+    if (pwd.Length() < 8) {
+        wf.MessageBox::Show(w"密码至少 8 位。", w"Coffer", 0x30);
+        return 0;
+    }
+    if (pwd != pwd2) {
+        wf.MessageBox::Show(w"两次输入的密码不一致。", w"Coffer", 0x30);
+        return 0;
+    }
+    let never: bool = CheckedOf(move f, w"e_never");
+    let expiresMs: int = 0;
+    if (!never) {
+        expiresMs = ExpiryOf(f);
+        if (expiresMs <= os.NowMs() as int) {
+            wf.MessageBox::Show(w"许可时间必须晚于当前时间。", w"Coffer", 0x30);
+            return 0;
+        }
+    }
+    let outDir: WStr = TextOf(move f, w"e_output");
+    let finalPath: WStr = PickOutput(move outDir, move src, w".cfr", false);
+    let tempPath: WStr = txt.Concat(move finalPath, w".tmp");
+
+    let r: Result<uint, int32> = vault.Encrypt(
+        hwnd,
+        move src,
+        move finalPath,
+        move tempPath,
+        move pwd,
+        never,
+        expiresMs
+    );
+    let code: int32 = ErrCode(r);
+    if (code != 0) {
+        wf.MessageBox::Show(EncodeError(code), w"Coffer", 0x30);
+        return 0;
+    }
+    return (OrJob(r) as int32);
+}
+
+int32 StartDecrypt(Form f, uintptr hwnd) {
+    let src: WStr = TextOf(move f, w"d_files");
+    if (src.Length() == 0) {
+        wf.MessageBox::Show(w"请先选择要解密的文件。", w"Coffer", 0x30);
+        return 0;
+    }
+    let pwd: WStr = TextOf(move f, w"d_password");
+    if (pwd.Length() == 0) {
+        wf.MessageBox::Show(w"请输入密码。", w"Coffer", 0x30);
+        return 0;
+    }
+    let name: Result<WStr, int32> = vault.ReadName(move src);
+    let inner: WStr = InnerNameOf(name);
+    if (inner.Length() == 0) {
+        wf.MessageBox::Show(w"不是有效的 Coffer 容器。", w"Coffer", 0x30);
+        return 0;
+    }
+    let overwrite: bool = CheckedOf(move f, w"d_overwrite");
+    let outDir: WStr = TextOf(move f, w"d_output");
+    let finalPath: WStr = PickOutput(move outDir, move inner, w"", overwrite);
+    let tempPath: WStr = txt.Concat(move finalPath, w".tmp");
+    let r: Result<uint, int32> = vault.Decrypt(
+        hwnd,
+        move src,
+        move finalPath,
+        move tempPath,
+        move pwd
+    );
+    let code: int32 = ErrCode(r);
+    if (code != 0) {
+        wf.MessageBox::Show(EncodeError(code), w"Coffer", 0x30);
+        return 0;
+    }
+    return (OrJob(r) as int32);
+}
+
+WStr EncodeError(int32 code) {
+    if (code == fmt.E_VERSION) {
+        return w"文件由更新版本的 Coffer 创建，请升级程序后再试。";
+    }
+    if (code == fmt.E_CORRUPT) {
+        return w"文件完整性校验失败：已被篡改或截断。";
+    }
+    if (code == fmt.E_WRONG_PASSWORD) {
+        return w"密码不正确。";
+    }
+    if (code == fmt.E_EXPIRED) {
+        return w"文件已过期，无法解密。";
+    }
+    if (code == jobs.S_EXPIRED) {
+        return w"文件已过期，无法解密。";
+    }
+    if (code == jobs.S_IO) {
+        return w"读写失败：路径不存在、被占用或没有权限。";
+    }
+    if (code == jobs.S_CRYPTO) {
+        return w"加解密失败：密钥参数不合法。";
+    }
+    if (code == jobs.S_CANCELLED) {
+        return w"操作已取消。";
+    }
+    if (code == jobs.S_CONFLICT) {
+        return w"目标文件已存在。";
+    }
+    if (code == jobs.S_DISK_FULL) {
+        return w"磁盘空间不足。";
+    }
+    if (code == jobs.S_UNSAFE) {
+        return w"压缩包里有越界路径（Zip Slip），已拒绝解包。";
+    }
+    return w"文件不是有效的 Coffer 容器，或参数不合法。";
+}
+
+int32 ErrCode(Result<uint, int32> r) {
+    switch r {
+        case Ok(_): 0
+        case Err(e): e
+    }
+}
+
+/// 容器里记录的原文件名；读不出来时给空串。
+WStr InnerNameOf(Result<WStr, int32> r) {
+    switch r {
+        case Ok(n): n
+        case Err(_): w""
+    }
+}
+
+uint OrJob(Result<uint, int32> r) {
+    switch r {
+        case Ok(v): v
+        case Err(_): 0
+    }
+}
+
+uint Or0(Result<uint, WinError> r) {
+    switch r {
+        case Ok(v): v
+        case Err(_): 0 as uint
+    }
+}
+
+// ── 入口与消息泵 ──────────────────────────────────────────────────────────
+
+Result<(), WinError> Main() {
+    let f: wf.Form = BuildForm();
+    f.Build(callback(CofferProc))?;
+
+    // 状态机全部留在这一帧：页面、当前作业、作业类别、作业目标路径。
+    let page: int32 = ui.PAGE_ENC;
+    let job: uint = 0;
+    let busy: bool = false;
+    // 只在“忙/闲”真的翻转时才动按钮：每次消息都 EnableWindow 会触发重绘，
+    // 重绘又产生新消息，界面就这样自激成死循环。
+    let busyShown: bool = false;
+    let op: int32 = OP_NONE;
+
+    let msg: user32.MSG = user.MSG::zeroed();
+    while (user.GetMessageW(move msg, null, 0, 0)? != 0) {
+        user.TranslateMessage(move msg)?;
+        user.DispatchMessageW(move msg);
+        while (true) {
+            let ev: int = app.Take();
+            if (ev == -1) {
+                break;
+            }
+            // 队列里一个槽是 int：高 32 位事件码、低 32 位参数（与 app.Push 对称）。
+            let code: int32 = (ev / 4294967296) as int32;
+            let arg: int32 = (ev % 4294967296) as int32;
+
+            if (code == EV_NAV) {
+                let sel: int32 = NavIndex(f);
+                page = sel;
+                f.ShowPage(sel);
+                // ShowPage 会把本页所有控件都点亮，压缩/解压两组于是同时出现；
+                // 每次切回打包页都按单选按钮的当前状态重钉一次显示模式。
+                if (sel == ui.PAGE_ARC) {
+                    ShowArchiveMode(move f, CheckedOf(move f, w"a_radioUnzip"));
+                }
+            } else if (code == EV_JOB_PROGRESS) {
+                SetTextOf(
+                    move f,
+                    ProgressName(page),
+                    txt.Concat(w"已处理 ", txt.Concat(txt.IntToWStr(arg as int), w"%"))
+                );
+            } else if (code == EV_JOB_PHASE) {
+                SetTextOf(move f, ProgressName(page), PhaseText(arg));
+            } else if (code == EV_JOB_DONE) {
+                busy = false;
+                SetTextOf(move f, ProgressName(page), CompletedText(arg));
+                if (arg == 0) {
+                    Status(move f, w"完成", w"队列空闲 · Coffer 1.1.0");
+                } else if (arg == 5) {
+                    Status(move f, w"已取消", w"队列空闲 · Coffer 1.1.0");
+                } else {
+                    Status(move f, w"失败", w"队列空闲 · Coffer 1.1.0");
+                    wf.MessageBox::Show(EncodeError(arg), w"Coffer", 0x30);
+                }
+                job = 0;
+                op = OP_NONE;
+            } else if (code == EV_ENC_BROWSE_SRC) {
+                let picked: WStr = app.OpenFile(w"选择要加密的文件", w"所有文件|*.*");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"e_files", move picked);
+                    RefreshEncMeta(move f);
+                }
+            } else if (code == EV_ENC_BROWSE_OUT) {
+                let picked: WStr = app.PickFolder(w"选择输出目录");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"e_output", move picked);
+                }
+            } else if (code == EV_ENC_SHOW_PWD) {
+                TogglePassword(move f, w"e_password");
+            } else if (code == EV_ENC_CLEAR) {
+                SetTextOf(move f, w"e_files", w"");
+                SetTextOf(move f, w"e_output", w"");
+                SetTextOf(move f, w"e_password", w"");
+                SetTextOf(move f, w"e_confirm", w"");
+                SetTextOf(move f, w"e_meta", w"");
+                SetTextOf(move f, w"e_progress", w"");
+            } else if (code == EV_ENC_CANCEL) {
+                if (busy) {
+                    jobs.Cancel(job);
+                }
+            } else if (code == EV_ENC_START) {
+                if (!busy) {
+                    let h: int32 = StartEncrypt(f, f.Handle() as uintptr);
+                    if (h != 0) {
+                        job = h as uint;
+                        busy = true;
+                        op = OP_ENCRYPT;
+                        Status(move f, w"正在加密…", w"队列占用 · 1 项");
+                    }
+                }
+            } else if (code == EV_DEC_BROWSE_SRC) {
+                let picked: WStr = app.OpenFile(w"选择要解密的文件", w"Coffer 容器|*.cfr|所有文件|*.*");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"d_files", move picked);
+                    RefreshDecMeta(move f);
+                }
+            } else if (code == EV_DEC_BROWSE_OUT) {
+                let picked: WStr = app.PickFolder(w"选择输出目录");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"d_output", move picked);
+                }
+            } else if (code == EV_DEC_SHOW_PWD) {
+                TogglePassword(move f, w"d_password");
+            } else if (code == EV_DEC_CLEAR) {
+                SetTextOf(move f, w"d_files", w"");
+                SetTextOf(move f, w"d_output", w"");
+                SetTextOf(move f, w"d_password", w"");
+                SetTextOf(move f, w"d_meta", w"");
+                SetTextOf(move f, w"d_progress", w"");
+            } else if (code == EV_DEC_CANCEL) {
+                if (busy) {
+                    jobs.Cancel(job);
+                }
+            } else if (code == EV_DEC_START) {
+                if (!busy) {
+                    let h: int32 = StartDecrypt(f, f.Handle() as uintptr);
+                    if (h != 0) {
+                        job = h as uint;
+                        busy = true;
+                        op = OP_DECRYPT;
+                        Status(move f, w"正在解密…", w"队列占用 · 1 项");
+                    }
+                }
+            } else if (code == EV_ARC_MODE) {
+                ShowArchiveMode(move f, CheckedOf(move f, w"a_radioUnzip"));
+            } else if (code == EV_ARC_BROWSE_SRC) {
+                let picked: WStr = app.PickFolder(w"选择要压缩的文件夹");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"a_src", move picked);
+                }
+            } else if (code == EV_ARC_BROWSE_OUT) {
+                let picked: WStr = app.PickFolder(w"选择压缩包输出目录");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"a_out", move picked);
+                }
+            } else if (code == EV_ARC_BROWSE_ZIP) {
+                let picked: WStr = app.OpenFile(w"选择 ZIP 文件", w"ZIP 压缩包|*.zip|所有文件|*.*");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"a_zip", move picked);
+                }
+            } else if (code == EV_ARC_BROWSE_DST) {
+                let picked: WStr = app.PickFolder(w"选择解压目标目录");
+                if (picked.Length() > 0) {
+                    SetTextOf(move f, w"a_dst", move picked);
+                }
+            } else if (code == EV_ARC_CLEAR) {
+                SetTextOf(move f, w"a_src", w"");
+                SetTextOf(move f, w"a_out", w"");
+                SetTextOf(move f, w"a_zip", w"");
+                SetTextOf(move f, w"a_dst", w"");
+                SetTextOf(move f, w"a_progress", w"");
+            } else if (code == EV_ARC_CANCEL) {
+                if (busy) {
+                    jobs.Cancel(job);
+                }
+            } else if (code == EV_ARC_START) {
+                if (!busy) {
+                    let h: int32 = StartArchive(f, f.Handle() as uintptr);
+                    if (h != 0) {
+                        job = h as uint;
+                        busy = true;
+                        op = OP_ZIP;
+                        if (CheckedOf(move f, w"a_radioUnzip")) {
+                            op = OP_UNZIP;
+                        }
+                        Status(move f, w"正在处理…", w"队列占用 · 1 项");
+                    }
+                }
+            } else if (code == EV_ABT_CLOCK) {
+                let ms: int = app.SntpNow(w"ntp.aliyun.com");
+                if (ms > 0) {
+                    SetTextOf(move f, w"b_clockStatus", w"时间源：NTP 已校验");
+                } else {
+                    SetTextOf(move f, w"b_clockStatus", w"时间源：校验失败，退回本机时间");
+                }
+            } else if (code == EV_ABT_OPEN) {
+                let exe: WStr = os.ExePath();
+                let dir: WStr = pth.DirName(move exe);
+                app.PickFolder(w"程序目录");
+            }
+        }
+        // 忙碌时把“取消”按钮点亮，空闲时熄掉；只在翻转的那一帧动。
+        if (busy != busyShown) {
+            busyShown = busy;
+            SetEnabledOf(move f, w"e_Cancel", busy);
+            SetEnabledOf(move f, w"d_Cancel", busy);
+            SetEnabledOf(move f, w"a_Cancel", busy);
+        }
+    }
+    return Ok(());
+}
+
+void TogglePassword(Form f, WStr name) {
+    let o: Option<Control> = f.Find(move name);
+    switch o {
+        case Some(c): {
+            if (c.password) {
+                c.SetPassword(false);
+            } else {
+                c.SetPassword(true);
+            }
+        }
+        case None: { }
+    }
+}
+
+void ShowArchiveMode(Form f, bool unzip) {
+    // 先把两套控件全部藏掉再点亮当前这套：两个组框占同一块矩形，
+    // 只藏其中一个时露出来的那个不会被重绘，边框会整块丢掉。
+    f.ShowOnly(ui.PAGE_ARC, w"arc_zipBox", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_src", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_srcLabel", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_srcNote", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_out", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_outLabel", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_outNote", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseSrc", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseOut", false);
+    f.ShowOnly(ui.PAGE_ARC, w"arc_unzipBox", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zip", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zipLabel", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zipNote", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dst", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dstLabel", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dstNote", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_overwrite", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseZip", false);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseDst", false);
+
+    f.ShowOnly(ui.PAGE_ARC, w"arc_zipBox", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_src", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_srcLabel", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_srcNote", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_out", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_outLabel", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_outNote", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseSrc", !unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseOut", !unzip);
+
+    f.ShowOnly(ui.PAGE_ARC, w"arc_unzipBox", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zip", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zipLabel", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_zipNote", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dst", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dstLabel", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_dstNote", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_overwrite", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseZip", unzip);
+    f.ShowOnly(ui.PAGE_ARC, w"a_browseDst", unzip);
+}
+
+int32 StartArchive(Form f, uintptr hwnd) {
+    let unzip: bool = CheckedOf(move f, w"a_radioUnzip");
+    if (unzip) {
+        let zip: WStr = TextOf(move f, w"a_zip");
+        if (zip.Length() == 0) {
+            wf.MessageBox::Show(w"请先选择 ZIP 文件。", w"Coffer", 0x30);
+            return 0;
+        }
+        let dst: WStr = TextOf(move f, w"a_dst");
+        if (dst.Length() == 0) {
+            wf.MessageBox::Show(w"请选择解压目标目录。", w"Coffer", 0x30);
+            return 0;
+        }
+        // 同名文件默认自动改名，勾了“覆盖同名文件”才真的盖掉。
+        let ow: bool = CheckedOf(move f, w"a_overwrite");
+        let flag: uint = 0;
+        if (ow) {
+            flag = 1;
+        }
+        return (jobs.ZipUnpack(hwnd, move zip, move dst, flag) as int32);
+    }
+    let src: WStr = TextOf(move f, w"a_src");
+    if (src.Length() == 0) {
+        wf.MessageBox::Show(w"请先选择要压缩的文件夹。", w"Coffer", 0x30);
+        return 0;
+    }
+    let out: WStr = TextOf(move f, w"a_out");
+    let stem: WStr = pth.Stem(pth.BaseName(move src));
+    let zipPath: WStr = pth.Combine(move out, txt.Concat(move stem, w".zip"));
+    return (jobs.ZipPack(hwnd, move src, move zipPath) as int32);
+}

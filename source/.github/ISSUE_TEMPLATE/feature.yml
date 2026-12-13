@@ -1,0 +1,49 @@
+name: 功能建议
+description: 提一个想加的能力，或指出现在某个地方"反人类"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提之前先扫一眼 `源码\docs\已知问题.md` 和 `plan.json`：很多"缺的东西"是**已经想清楚并且明确不做**的，
+        文档里写了为什么。如果那条理由已经不成立了，直接说"理由不成立在哪"，比重新提一遍有用。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及的部分
+      options:
+        - Penumbra 语言语法 / 类型系统
+        - 内存管理（VERDICT / 环核 / Unsafe）
+        - 外部库与 DLL 调用
+        - 标准库（BCL）
+        - Krait
+        - Antumbra IDE
+        - 工具链 / 文档
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现在哪里别扭
+      description: 描述你实际写代码时卡住的场景，不要只给结论
+      placeholder: 写外部库调用时，每次都要手抄一遍类型宽度，几十个函数抄下来必然错一两个
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望它变成什么样
+      description: 有具体语法/界面草图更好；说清"愿意付出什么代价"（例如编译慢一点、多一个关键字）
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现在怎么绕
+      description: 现在的替代做法，以及为什么不够用
+    validations:
+      required: false

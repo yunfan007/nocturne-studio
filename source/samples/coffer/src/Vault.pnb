@@ -1,0 +1,189 @@
+namespace coffer.vault;
+
+// Coffer 的“保险箱”层：把格式层（纯字节）、密码学层（CNG）、作业层（工作线程）
+// 粘在一起，向界面暴露四件事——读头、加密、解密、判过期。
+//
+// 分层理由：界面只关心“给我一个作业号，然后等消息”，不关心 salt 怎么生成、
+// HMAC 覆盖到哪。所有可能失败的分支在这里折成 int32 错误码，和 Coffer 的
+// CofferError 一一对应。
+
+using coffer.format as fmt;
+using penumbra.bytes as by;
+using penumbra.crypto as cr;
+using penumbra.jobs as jobs;
+using penumbra.path as pth;
+using penumbra.text as txt;
+using System.IO as io;
+
+// PBKDF2-HMAC-SHA256 派生 64 字节：前 32 加密，后 32 做 HMAC。
+// 不塞进结构体：结构体字段是宿主对象的所有物，取不出来（PN-E002），
+// 现场切两刀比让调用方持有半个密钥表更干净。
+BytesMut DeriveKeys(WStr password, BytesMut salt) {
+    return cr.Pbkdf2(move password, move salt, fmt.DEFAULT_ITERATIONS as uint32, 64);
+}
+
+BytesMut EncKey(BytesMut both) {
+    return by.Slice(move both, 0, 32);
+}
+
+BytesMut MacKey(BytesMut both) {
+    return by.Slice(move both, 32, 32);
+}
+
+// HMAC-SHA256(macKey, "coffer/v1-check" ‖ salt ‖ iv) 取前 16 字节。
+// 作用只有一件：让密码错的人在写盘之前就被挡住。
+BytesMut KeyCheck(BytesMut macKey, BytesMut salt, BytesMut iv) {
+    let label: BytesMut = txt.EncodeUtf8(w"coffer/v1-check");
+    let joined: BytesMut = by.Concat(move label, move salt);
+    let input: BytesMut = by.Concat(move joined, move iv);
+    let hash: BytesMut = cr.HmacSha256(move macKey, move input);
+    return by.Slice(move hash, 0, 16);
+}
+
+Result<BytesMut, int32> ReadHeadX(WStr path, uint32 n) {
+    let r: Result<BytesMut, WinError> = io.ReadHead(move path, n);
+    switch r {
+        case Ok(v): Ok(v)
+        case Err(_): Err(fmt.E_INVALID)
+    }
+}
+
+Result<BytesMut, int32> ReadTailX(WStr path, uint32 n) {
+    let r: Result<BytesMut, WinError> = io.ReadTail(move path, n);
+    switch r {
+        case Ok(v): Ok(v)
+        case Err(_): Err(fmt.E_CORRUPT)
+    }
+}
+
+Result<uint, int32> SizeX(WStr path) {
+    let r: Result<uint, WinError> = io.GetFileSize(move path);
+    switch r {
+        case Ok(v): Ok(v)
+        case Err(_): Err(fmt.E_INVALID)
+    }
+}
+
+// 读文件头：先 78 字节定长，拿到文件名长度后再补齐。
+Result<BytesMut, int32> ReadHeaderRaw(WStr path) {
+    let fixedPart: BytesMut = ReadHeadX(move path, 78)?;
+    let info: fmt.Info = fmt.Parse(move fixedPart)?;
+    if (info.total_length > 78 + fmt.MAX_NAME) {
+        return Err(fmt.E_INVALID);
+    }
+    return ReadHeadX(move path, info.total_length as uint32);
+}
+
+// 头部整体信息（含文件名）。界面用它回填“待解密文件”旁边的提示。
+Result<fmt.Info, int32> ReadInfo(WStr path) {
+    let raw: BytesMut = ReadHeaderRaw(move path)?;
+    return fmt.Parse(move raw);
+}
+
+// 文件名（从头部取，不解密也能显示）。
+Result<WStr, int32> ReadName(WStr path) {
+    let raw: BytesMut = ReadHeaderRaw(move path)?;
+    let info: fmt.Info = fmt.Parse(move raw)?;
+    return Ok(fmt.NameOf(move raw, info.name_length));
+}
+
+bool Expired(fmt.Info info, int nowMs) {
+    if (fmt.NeverExpires(info)) {
+        return false;
+    }
+    return fmt.TicksToUnixMs(info.expires_ticks) <= nowMs;
+}
+
+// 加密：先落临时文件，成功后原子替换到 finalPath。
+// 返回作业号；0 表示投递失败（工作线程没起来）。
+Result<uint, int32> Encrypt(
+    uintptr hwnd,
+    WStr source,
+    WStr finalPath,
+    WStr tempPath,
+    WStr password,
+    bool neverExpires,
+    int expiresMs
+) {
+    let plainLength: uint = SizeX(move source)?;
+    if (plainLength == 0) {
+        return Err(fmt.E_INVALID);
+    }
+    if (plainLength > 0x7FFF_FFFF) {
+        // 头部明文长度是 int64，但作业层按 uint 传，超过 2 GiB 的单个文件
+        // 在 32 位寻址的作业缓冲里也不成立，这里直接拒绝。
+        return Err(fmt.E_INVALID);
+    }
+    let salt: BytesMut = cr.Random(16);
+    let iv: BytesMut = cr.Random(16);
+    let both: BytesMut = DeriveKeys(move password, move salt);
+    let check: BytesMut = KeyCheck(MacKey(move both), move salt, move iv);
+    let name: WStr = pth.BaseName(move source);
+    let expiresTicks: uint = fmt.UnixMsToTicks(expiresMs);
+    let header: BytesMut = fmt.Serialize(
+        plainLength as uint,
+        neverExpires,
+        expiresTicks,
+        move salt,
+        fmt.DEFAULT_ITERATIONS,
+        move iv,
+        move check,
+        move name
+    );
+    return Ok(jobs.Encrypt(
+        hwnd,
+        move header,
+        EncKey(move both),
+        MacKey(move both),
+        move iv,
+        move source,
+        move tempPath,
+        move finalPath,
+        plainLength
+    ));
+}
+
+// 解密：顺序与 Coffer 一致——先比密码校验值，再比文件尺寸，然后才流式解密并验 HMAC。
+// 许可时间最后判，避免“密码错的人从提示里看出文件是否过期”。
+Result<uint, int32> Decrypt(
+    uintptr hwnd,
+    WStr source,
+    WStr finalPath,
+    WStr tempPath,
+    WStr password
+) {
+    let raw: BytesMut = ReadHeaderRaw(move source)?;
+    let info: fmt.Info = fmt.Parse(move raw)?;
+    let total: uint = SizeX(move source)?;
+    let headerLength: uint = info.total_length as uint;
+    if (total < headerLength + 32) {
+        return Err(fmt.E_CORRUPT);
+    }
+    let cipherLength: uint = total - headerLength - 32;
+    if (cipherLength != fmt.CipherLength(info.plain_length)) {
+        return Err(fmt.E_CORRUPT);
+    }
+    let salt: BytesMut = fmt.SaltOf(move raw);
+    let iv: BytesMut = fmt.IvOf(move raw);
+    let stored: BytesMut = fmt.KeyCheckOf(move raw);
+    let tag: BytesMut = ReadTailX(move source, 32)?;
+    let both: BytesMut = DeriveKeys(move password, move salt);
+    let computed: BytesMut = KeyCheck(MacKey(move both), move salt, move iv);
+    if (!cr.FixedEquals(move computed, move stored)) {
+        return Err(fmt.E_WRONG_PASSWORD);
+    }
+    return Ok(jobs.Decrypt(
+        hwnd,
+        move raw,
+        EncKey(move both),
+        MacKey(move both),
+        move iv,
+        move source,
+        move tempPath,
+        move finalPath,
+        cipherLength,
+        move tag,
+        fmt.TicksToUnixMs(info.expires_ticks),
+        !fmt.NeverExpires(info)
+    ));
+}

@@ -1,0 +1,178 @@
+\chapter{类、接口与抽象类}\label{ch06}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 用 \pn{kind} 定义类：字段、构造、方法、\pn{deinit}。
+  \item 用 \pn{interface} 与 \pn{abstract kind} 做多态。
+  \item 知道 \pn{self}、\pn{super}、\pn{new} 各自出现在哪。
+\end{itemize}
+\end{objectives}
+
+\section{最小的类}
+
+Krait 用 \pn{kind} 声明类。字段要写可见性：\pn{pub} 外部能访问，\pn{private} 只能类内访问。构造函数是“和类同名的方法”，没有返回值。
+
+\begin{code}
+kind Point {
+    pub int x = 0;
+    pub int y = 0;
+
+    def Point(int x0, int y0) {
+        self.x = x0;
+        self.y = y0;
+    }
+
+    def length2() returns int {
+        return self.x * self.x + self.y * self.y;
+    }
+}
+\end{code}
+
+三点必须记住：字段要初始化（\pn{= 0}）或在构造里赋值；方法里访问自己的字段一律写 \pn{self.}；创建实例用 \pn{new Point(3, 4)}，\pn{new} 不能省。
+
+\section{接口与抽象类}
+
+\pn{interface} 只有签名，没有实现；\pn{abstract kind} 可以带字段和已实现的方法，但自己不能被 \pn{new}。两者都用 \pn{Kind : 基类型} 的写法声明继承。
+
+\begin{program}{程序 6-1 形状的面积}
+space K06 {
+    abstract kind Shape {
+        def area() returns float;
+        def name() returns str;
+    }
+
+    kind Circle : Shape {
+        pub float r = 0.0;
+
+        def Circle(float r0) {
+            self.r = r0;
+        }
+
+        def area() returns float {
+            return 3.14159 * self.r * self.r;
+        }
+
+        def name() returns str {
+            return "圆";
+        }
+    }
+
+    kind Rect : Shape {
+        pub float w = 0.0;
+        pub float h = 0.0;
+
+        def Rect(float a, float b) {
+            self.w = a;
+            self.h = b;
+        }
+
+        def area() returns float {
+            return self.w * self.h;
+        }
+
+        def name() returns str {
+            return "矩形";
+        }
+    }
+
+    def show(Shape s) returns str {
+        return $"{s.name()} 面积 {s.area()}";
+    }
+
+    def main() returns void {
+        list<Shape> shapes = [];
+        shapes.add(new Circle(2.0));
+        shapes.add(new Rect(3.0, 4.0));
+        for s in shapes {
+            print(show(s));
+        }
+    }
+}
+\end{program}
+
+输出：
+
+\begin{code}
+圆 面积 12.56636
+矩形 面积 12
+\end{code}
+
+\pn{show} 的参数类型是 \pn{Shape}，实参却是 \pn{Circle} 与 \pn{Rect}。这就是多态：调用方只依赖基类的接口，具体算哪个 \pn{area} 由运行期对象决定。
+
+\begin{warn}[抽象方法必须在子类实现]
+\pn{Shape} 声明了 \pn{area} 与 \pn{name} 却没实现，子类少实现一个就报 \pn{K-T081}。编译器列出的“没有实现抽象方法”通常还会告诉你缺哪个名字。
+\end{warn}
+
+\section{继承与 super}
+
+子类构造里要先初始化父类那部分字段，写 \pn{super.init(参数)}：
+
+\begin{code}
+kind NamedPoint : Point {
+    pub str label = "";
+
+    def NamedPoint(int x0, int y0, str l) {
+        super.init(x0, y0);
+        self.label = l;
+    }
+}
+\end{code}
+
+\pn{super.init} 必须出现在子类构造的最前面，早于任何 \pn{self} 赋值。原因很实在：父类字段还没准备好时，子类不该碰它们。
+
+\section{静态类}
+
+不需要实例、只装工具函数的类写 \pn{static kind}。它的方法直接 \pn{类名.方法()} 调用，不能 \pn{new}：
+
+\begin{code}
+static kind Util {
+    def twice(int v) returns int {
+        return v * 2;
+    }
+}
+
+def main() returns void {
+    print(Util.twice(21));
+}
+\end{code}
+
+输出 \pn{42}。静态类里可以写普通字段吗？本版本不允许实例字段，因为它根本不产生实例；需要状态就放到模块级常量或者调用方传进来。
+
+\section{deinit 与生命周期}
+
+\pn{deinit(self)} 在对象被回收时执行。回收靠引用计数：最后一个引用消失就调用 \pn{deinit}。这带来两个后果：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 不要指望 \pn{deinit} 在“离开某个作用域”时立刻执行——只要还有别的地方持有引用，它就不跑。
+  \item 互相持有会形成环，环里的对象不会被计数回收，需要专门的环收集器介入。
+\end{itemize}
+
+所以 \pn{deinit} 适合放“释放外部资源”的兜底逻辑，不适合放“必须按时执行”的业务逻辑。要保证时机，就显式写一个 \pn{close()} 方法，在确定的地方调用。
+
+\begin{pitfall}[\pn{kind} 是保留字]
+想给变量起名 \pn{kind} 会直接报语法错。同理 \pn{match}、\pn{space}、\pn{type} 都是保留字。命名时避开这些词。
+\end{pitfall}
+
+\begin{qa}
+  \item[字段不写可见性行吗？]
+  不行，\pn{pub} 或 \pn{private} 必须写。默认可见性不存在，这是有意为之：强制你想清楚谁能碰这个字段。
+  \item[一个类能继承几个类？]
+  只能一个。多继承用接口代替：\pn{kind X : A, B} 里 A 是类，B 是接口。
+  \item[\pn{new} 能省吗？]
+  不能。\pn{Circle(2.0)} 会被当成函数调用，报 \pn{K-T031} 未定义的函数。
+\end{qa}
+
+\begin{projects}
+  \item 给 \pn{Shape} 加一个 \pn{perimeter()}，三个子类各自实现。
+  \item 写一个 \pn{Stack} 类，内部用 \pn{list<int>}，提供 \pn{push}、\pn{pop}、\pn{peek}、\pn{isEmpty}。
+  \item 让 \pn{Circle} 的 \pn{deinit} 打印一行字，观察它什么时候出现。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item \pn{kind} 定义类，字段必须标 \pn{pub}/\pn{private} 并初始化。
+  \item 构造是与类同名的方法，子类先 \pn{super.init}；实例化必须写 \pn{new}。
+  \item \pn{interface} 只有签名，\pn{abstract kind} 可带实现但不可实例化。
+  \item \pn{deinit} 由引用计数触发，时机不确定；要确定性就用显式 \pn{close}。
+\end{itemize}
+\end{summary}

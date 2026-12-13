@@ -1,0 +1,248 @@
+% !TEX program = xelatex
+% 《Krait 编程：从入门到并发》
+% 编译：xelatex main.tex 连续两遍
+\documentclass[UTF8,11pt,a4paper,openany]{ctexbook}
+
+\usepackage[margin=2.30cm,top=2.45cm,bottom=2.45cm]{geometry}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{krInk}{HTML}{1F3A34}
+\definecolor{krLeaf}{HTML}{2E6B57}
+\definecolor{krBg}{HTML}{F4F7F5}
+\definecolor{krRule}{HTML}{B7CBC2}
+\definecolor{krWarn}{HTML}{A4551F}
+\definecolor{krTip}{HTML}{2C6E49}
+\definecolor{krPit}{HTML}{8A2E3B}
+\definecolor{krGrey}{HTML}{4A5560}
+
+\titleformat{\chapter}[hang]{\Huge\bfseries\color{krInk}}{\thechapter}{0.75em}{}
+\titlespacing*{\chapter}{0pt}{-14pt}{20pt}
+\titleformat{\section}[hang]{\Large\bfseries\color{krLeaf}}{\thesection}{0.6em}{}
+\titleformat{\subsection}[hang]{\large\bfseries\color{krInk}}{\thesubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\color{krGrey}Krait 编程：从入门到并发}
+\fancyhead[RO]{\small\color{krGrey}\leftmark}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{krRule}\leaders\hrule height \headrulewidth\hfill}}
+
+\lstdefinestyle{kr}{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{krBg},
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{krRule},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  extendedchars=true,
+  tabsize=4,
+  xleftmargin=0.6em,
+  xrightmargin=0.6em,
+  aboveskip=0.7em,
+  belowskip=0.7em,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  commentstyle=\color{krGrey},
+  morekeywords={space,module,kind,static,abstract,interface,def,returns,void,self,super,new,if,else,match,for,in,while,break,continue,return,true,false,null,throw,try,catch,finally,async,await,spawn,group,delegate,int,uint,float,str,bool,char,bytes,list,dict,Task,Error,deinit,const,type,import,extern,pub,private},
+  keywordstyle=\color{krLeaf}\bfseries,
+  stringstyle=\color{krPit},
+}
+\lstset{style=kr}
+
+\newtcblisting{program}[1]{
+  listing style=kr, listing only, frame hidden,
+  enhanced, breakable,
+  colback=krBg, colframe=krRule, boxrule=0.5pt,
+  left=5pt,right=5pt,top=4pt,bottom=4pt,
+  title={\bfseries\small 程序 #1},
+  coltitle=white, colbacktitle=krLeaf,
+  fonttitle=\bfseries,
+  attach boxed title to top left={xshift=8pt,yshift=-2.2mm},
+  boxed title style={size=small,colback=krLeaf,arc=1pt},
+  top=9pt
+}
+\newtcblisting{code}{
+  listing style=kr, listing only, frame hidden,
+  colback=krBg, colframe=krRule, boxrule=0.4pt,
+  left=4pt,right=4pt,top=3pt,bottom=3pt
+}
+
+\newtcolorbox{tip}[1][提示]{
+  enhanced, breakable, colback=krTip!4, colframe=krTip!65,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=krTip!75!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{warn}[1][警告]{
+  enhanced, breakable, colback=krWarn!5, colframe=krWarn!70,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=krWarn!80!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{pitfall}[1][常见错误]{
+  enhanced, breakable, colback=krPit!4, colframe=krPit!65,
+  boxrule=0.5pt, left=6pt,right=6pt,top=5pt,bottom=5pt,
+  title={\bfseries #1}, coltitle=krPit!80!black, fonttitle=\bfseries\small,
+  attach title to upper={\ \ }
+}
+\newtcolorbox{objectives}{
+  enhanced, colback=krInk!3, colframe=krInk!35,
+  boxrule=0.5pt, left=8pt,right=8pt,top=6pt,bottom=6pt,
+  title={\bfseries 本章目标}, coltitle=krInk, fonttitle=\bfseries\small,
+  attach title to upper={\par\vspace{2pt}}
+}
+
+\DeclareRobustCommand{\pn}[1]{\texttt{#1}}
+\DeclareRobustCommand{\term}[2]{\textbf{#1}（#2）}
+\newcommand{\ch}[1]{第~\ref{#1}~章}
+
+\newenvironment{qa}{%
+  \par\vspace{0.6em}\noindent{\large\bfseries\color{krInk}问与答}\par\vspace{0.3em}%
+  \begin{description}%
+}{\end{description}}
+
+\newenvironment{projects}{%
+  \par\vspace{0.8em}\noindent{\large\bfseries\color{krInk}动手试一试}\par\vspace{0.2em}%
+  \begin{enumerate}[leftmargin=1.8em,itemsep=0.3em]%
+}{\end{enumerate}}
+
+\newenvironment{summary}{%
+  \par\vspace{0.8em}\noindent{\large\bfseries\color{krInk}本章小结}\par\vspace{0.2em}%
+}{}
+
+\let\cleardoublepage\clearpage
+
+\begin{document}
+
+% ================= 封面 =================
+\begin{titlepage}
+\centering
+\vspace*{1.6cm}
+{\color{krInk}\rule{\textwidth}{1.2pt}}\par
+\vspace{1.2cm}
+{\Huge\bfseries\color{krInk} Krait 编程\par}
+\vspace{0.4cm}
+{\Huge\bfseries\color{krLeaf} 从入门到并发\par}
+\vspace{0.8cm}
+{\large 一门为 Windows 与系统编程准备的现代语言\par}
+\vspace{1.0cm}
+{\color{krInk}\rule{\textwidth}{0.6pt}}\par
+\vspace{1.6cm}
+{\large Dfrisc\par}
+\vspace{0.3cm}
+{\normalsize 第一版 \quad 对应工具链 1.1.1 \quad 2026 年 12 月\par}
+\vfill
+{\small 书中全部程序均在 \pn{kc} 编译器上实际编译并运行过；\\输出与错误信息为真实输出。\par}
+\vspace{0.8cm}
+\end{titlepage}
+
+\frontmatter
+\tableofcontents
+
+\chapter{写在前面}
+
+\section{这本书想解决什么问题}
+
+Krait 的语法看起来像 Python，语义却更接近 C\#：有类、有接口、有结构化异常、有泛型、有真正的并发原语。这种“看起来熟悉、用起来不熟”的组合最容易让人写出能跑但会出问题的程序——比如把 \pn{kind} 当成 Python 的类随手共享引用，或者在 \pn{async} 函数里写阻塞调用。
+
+这本书按“先跑通一段、再拆开看、最后做一个真项目”的顺序讲。每一章都有一段经过编译器核对的代码，输出是真实输出；遇到语言没做好的地方，书里会直说“这里编译器会拦你”或者“这里运行期会报什么”，不假装它支持。
+
+\section{读者与深度}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{3.1cm}p{11.4cm}@{}}
+\toprule
+项目 & 说明 \\
+\midrule
+目标读者 & 会 Python 或 C\# 中任意一门，想用 Krait 写命令行工具与系统级程序的人。 \\
+前置知识 & 变量、函数、类、异常的基本概念；知道什么是编译、什么是运行时。不需要懂 GC、ABI、线程池。 \\
+读完之后 & 能写带文件读写、异常处理、泛型容器与异步任务的命令行程序；能读懂 \pn{kc} 的诊断码。 \\
+不覆盖的内容 & 编译器内部、UMBX 字节码、FFI 的寄存器细节（这些在工具链文档里）。 \\
+版本对应 & 工具链 1.1.1。语言仍在演进，书中标注“已知边界”的地方都是实测结果。 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{体例与编号}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.25em]
+  \item \textbf{章节号}：章用阿拉伯数字，节写作“章.节”（如 5.3）。交叉引用只写编号。
+  \item \textbf{程序编号}：完整程序写作“程序 3-1”，表示第 3 章第 1 个程序；片段不给编号。
+  \item \textbf{诊断码}：形如 \pn{K-S101}、\pn{K-T031}，含义见附录 A。
+\end{itemize}
+
+三种方框固定含义：\textbf{提示}（省事的写法）、\textbf{警告}（能编过但结果出乎意料）、\textbf{常见错误}（高频报错与改法）。
+
+\section{术语约定}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{2.9cm}p{3.9cm}p{7.9cm}@{}}
+\toprule
+中文 & 英文 & 本书中的含义 \\
+\midrule
+类 & kind & Krait 的类声明关键字，可带字段、构造、方法与 \pn{deinit}。 \\
+接口 & interface & 只声明方法签名、不给实现的类型。 \\
+抽象类 & abstract kind & 不能直接实例化、必须被继承的类。 \\
+委托 & delegate & 函数值类型，写作 \pn{delegate<def(参数) returns 类型>}。 \\
+任务 & Task & 异步函数的返回值，代表“将来会产出值的一件事”。 \\
+收窄 & narrowing & 联合类型在分支里被确定为某一个成员类型。 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{怎么用这本书}
+
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.3em]
+  \item 第 1 到第 5 章是地基，按顺序读，每段代码亲手敲一遍。
+  \item 第 6 到第 9 章讲类型系统：类、集合、异常、枚举与可空。
+  \item 第 10 到第 12 章是进阶：泛型与委托、异步、标准库与文件。
+  \item 第 13、14 章是两个完整项目，第 15 章是工具链与诊断码速查。
+\end{enumerate}
+
+\begin{tip}[关于抄代码]
+书里的输出都是真的，但请你自己敲，并故意改坏一两处——编译器给的诊断码比任何解释都直接。
+\end{tip}
+
+\mainmatter
+\setcounter{page}{1}
+
+\include{chapters/ch01}
+\include{chapters/ch02}
+\include{chapters/ch03}
+\include{chapters/ch04}
+\include{chapters/ch05}
+\include{chapters/ch06}
+\include{chapters/ch07}
+\include{chapters/ch08}
+\include{chapters/ch09}
+\include{chapters/ch10}
+\include{chapters/ch11}
+\include{chapters/ch12}
+\include{chapters/ch13}
+\include{chapters/ch14}
+\include{chapters/ch15}
+
+\appendix
+\include{appendices/appa}
+\include{appendices/appb}
+
+\end{document}

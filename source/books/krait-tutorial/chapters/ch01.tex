@@ -1,0 +1,126 @@
+\chapter{从第一行开始}\label{ch01}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 装好 \pn{kc}，把第一个程序跑起来。
+  \item 认识 \pn{space} 与 \pn{main} 这两个必须出现的结构。
+  \item 知道报错时该先看哪一行。
+\end{itemize}
+\end{objectives}
+
+\section{安装与第一次运行}
+
+Krait 的编译器只有一个可执行文件 \pn{kc.exe}。把它的目录加进 \pn{PATH}，或者在命令行写全路径，效果一样。验证装好了：
+
+\begin{code}
+> kc --version
+kc 1.1.1
+\end{code}
+
+新建一个文件 \pn{hello.krt}，内容只有五行的结构加两行代码：
+
+\begin{program}{程序 1-1 你好，Krait}
+space K01 {
+    def main() returns void {
+        print("你好，Krait");
+        int c = 100;
+        int f = c * 9 / 5 + 32;
+        print($"100 摄氏度 = {f} 华氏度");
+    }
+}
+\end{program}
+
+运行：
+
+\begin{code}
+> kc run hello.krt
+你好，Krait
+100 摄氏度 = 212 华氏度
+\end{code}
+
+两行输出，没有多余的报告行。这一点和很多脚本语言不同：\pn{kc run} 只打印程序自己输出的东西。
+
+\section{逐行读一遍}
+
+\textbf{第一行 \pn{space K01 \{}}。Krait 用 \term{空间}{space} 组织代码：一个文件可以有一个或多个 \pn{space}，函数写在里面。名字随你起，但同一份工程里不要重名。文件也可以先写 \pn{module a.b;} 声明模块路径，初学阶段可以先不写。
+
+\textbf{第二行 \pn{def main() returns void \{}}。\pn{def} 声明函数，\pn{main} 是入口。两个细节必须记住：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item 返回值必须写 \pn{returns}，没有返回值就写 \pn{returns void}。漏了 \pn{returns} 会报语法错，这是从 Python 过来最容易忘的一条。
+  \item 参数要写类型，写作 \pn{def f(int n)}，类型在前、名字在后——和 C 相反，和 Go 一致。
+\end{itemize}
+
+\textbf{第三行 \pn{print("你好，Krait");}}。\pn{print} 是内建函数，收一个字符串。语句结尾的分号可以写也可以不写：Krait 允许用换行结束语句，也允许用分号。本书统一写分号，因为在同一行写多条语句时必须有它。
+
+\textbf{第四、五行}。\pn{int c = 100;} 声明一个 64 位整数。Krait 的 \pn{int} 是 64 位，没有单独的 \pn{long}。算术表达式 \pn{c * 9 / 5 + 32} 按整数运算求值，除法向零截断，所以 100 摄氏度正好得到 212。
+
+\textbf{第六行}。\pn{"...\{f\}..."} 前面带 \pn{\$} 的是\term{插值字符串}{interpolated string}，花括号里可以放任意表达式。它比 \pn{+} 拼接清楚，因为不用操心把整数转成字符串——\pn{f} 会自动按十进制渲染。
+
+\section{先让编译器看一遍}
+
+写代码时建议先 \pn{check} 再 \pn{run}。\pn{check} 只做编译与类型检查，不执行：
+
+\begin{code}
+> kc check hello.krt
+hello.krt：0 个错误，0 个提示
+\end{code}
+
+故意删掉 \pn{returns void} 试试，会得到：
+
+\begin{code}
+> kc check hello.krt
+hello.krt:2:22
+  错误 K-S101 def 后面要 `名字(参数) returns 返回类型`
+  改法：检查这一行的括号与关键字；或删掉无法识别的那一段
+hello.krt：1 个错误
+\end{code}
+
+Krait 的报错固定三段：位置（文件:行:列）、码与一句话、改法。初学时按“码”去查附录 A，比读那句话更快。
+
+\begin{pitfall}[三个高频新手错误]
+第一，把 \pn{kind} 当变量名。\pn{kind} 是保留字，\pn{int kind = 1;} 直接报语法错。第二，函数忘了 \pn{returns}，尤其是 \pn{def main()}。第三，以为 \pn{int} 是 32 位，去接一个只收 32 位的系统接口——Krait 的 \pn{int} 是 64 位，窄类型要写 \pn{int32}。
+\end{pitfall}
+
+\section{把程序拆成函数}
+
+程序 1-1 把所有东西塞进了 \pn{main}。真实程序不会这样。把摄氏转华氏抽出来：
+
+\begin{program}{程序 1-2 拆出转换函数}
+space K01B {
+    def to_fahrenheit(int c) returns int {
+        return c * 9 / 5 + 32;
+    }
+
+    def main() returns void {
+        print(to_fahrenheit(0));
+        print(to_fahrenheit(100));
+    }
+}
+\end{program}
+
+输出是 \pn{32} 与 \pn{212}，各占一行。注意 \pn{return} 在这里必须写：Krait 没有“最后一行表达式的值就是返回值”这种规则，函数要返回值就得显式 \pn{return}。
+
+\begin{qa}
+  \item[为什么每个文件都要包一层 \pn{space}？]
+  因为函数、类、常量都挂在空间下面，编译器靠它区分同名符号。顶层只允许声明（\pn{kind}、\pn{def}、\pn{const}、\pn{type}、\pn{extern}），不允许直接写语句。
+  \item[\pn{print} 能打印数字吗？]
+  能，\pn{print(42)} 会输出 \pn{42}。它也接受 \pn{bool} 与对象，对象走 \pn{toString}。
+  \item[文件名必须和 \pn{space} 同名吗？]
+  不必，但同名能省掉以后找代码的时间。
+\end{qa}
+
+\begin{projects}
+  \item 写 \pn{to_celsius}，把华氏转摄氏，验证 212 得 100。
+  \item 让程序打印一张 0 到 100、步长 20 的摄氏—华氏对照表。
+  \item 故意把 \pn{returns void} 写成 \pn{returns}，看看报什么码。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item 文件结构是 \pn{space 名字 \{ ... \}}，入口是 \pn{def main() returns void}。
+  \item 参数类型在前，返回值必须写 \pn{returns}；\pn{int} 是 64 位。
+  \item \pn{\$"…\{表达式\}…"} 是插值字符串，比 \pn{+} 拼接省事。
+  \item 先 \pn{kc check} 再 \pn{kc run}；报错按“位置、码、改法”三段读。
+\end{itemize}
+\end{summary}

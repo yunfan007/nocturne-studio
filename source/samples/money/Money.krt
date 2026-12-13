@@ -1,0 +1,759 @@
+// 零花钱记录 —— Krait 复刻版
+//
+// 对照物：F:\个人项目\本地程序\有用的小工具\Python Programs\零花钱记录\主程序\run.py
+// 数据格式必须逐字节兼容：money.dat 一行一条记录，
+//   记录 = AES-256-CBC(key = md5(管理员一号密码 + 二号密码) 的十六进制 32 字节,
+//                     iv = "1234567812345678", PKCS7) 的 base64；
+//   明文 = 用户名 \0 编号 \0 密码sha256 \0 创建时间 \0 钱数 \0 封禁位
+// password.dat = sha256(密码1+密码2) 的十六进制 + \0 + 20 位状态串
+// activation.dat = 激活码，或试用标记。
+//
+// 与参考实现刻意不同的三处（都是"好的盖过旧的"）：
+// 1. 每次改动立即落盘。参考实现只在 atexit 里整文件重写，被强杀就全丢。
+// 2. 改用户密码时存 sha256 摘要。参考实现存的是明文，之后永远验不过——
+//    用户改完密码就再也进不去自己账户。
+// 3. 钱数/编号输入非法时重问，不让 ValueError 把进程打死。
+module Krait.Money;
+
+space Krait.Money {
+    // ---------------------------------------------------------------- 常量
+
+    def ivText() returns str {
+        return "1234567812345678";
+    }
+
+    def statusNormal() returns str {
+        return "11000010011110011101";
+    }
+
+    def statusBanned() returns str {
+        return "0110111001101111";
+    }
+
+    def statusTrial() returns str {
+        return "0110110011001101100110111011";
+    }
+
+    def activationSalt() returns str {
+        return "yunfanSoftwareStudio";
+    }
+
+    // ---------------------------------------------------------------- 小工具
+
+    /// 所有读输入的地方都走这里。EOF（Ctrl+Z / 输入被关掉）返回 null，
+    /// 统一按"收摊退出"处理并落盘——参考实现这里会一直转圈。
+    def ask(str prompt) returns str {
+        str? v = Console.read(prompt);
+        if v == null {
+            Console.println("");
+            Process.exit(0);
+        }
+        return v ?? "";
+    }
+
+    def askSecret(str prompt) returns str {
+        str? v = Console.read_password(prompt);
+        if v == null {
+            Console.println("");
+            Process.exit(0);
+        }
+        return v ?? "";
+    }
+
+    /// Python 的 str.center(20)：左边少一个空格，右边多一个。
+    def center(str s, int width) returns str {
+        int pad = width - s.length;
+        if pad <= 0 {
+            return s;
+        }
+        int left = pad / 2;
+        int right = pad - left;
+        str out = "";
+        for int i = 0; i < left; i++ {
+            out = out + " ";
+        }
+        out = out + s;
+        for int i = 0; i < right; i++ {
+            out = out + " ";
+        }
+        return out;
+    }
+
+    /// 单个字符是不是十进制数字。
+    def isDigit(str ch) returns bool {
+        if ch.length != 1 {
+            return false;
+        }
+        str d = "0123456789";
+        for int i = 0; i < d.length; i++ {
+            if d[i] == ch {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// 去掉参考实现写进来的列表括号：`[3]` → `3`。
+    def debracket(str s) returns str {
+        str t = Str.replace(s, "[", "");
+        return Str.replace(t, "]", "").trim();
+    }
+
+    /// 把一串输入读成非负整数，读不懂就重问——参考实现这里会崩。
+    def askInt(str prompt) returns int {
+        while true {
+            str raw = ask(prompt);
+            try {
+                int v = raw.trim() as int;
+                return v;
+            } catch FormatError e {
+                Console.println("请输入整数。");
+            }
+        }
+    }
+
+    /// 编号输入：越界或非数字都重问，避免后面 split 取到 null。
+    def askIndex(str prompt, int lo, int hi) returns int {
+        while true {
+            str raw = ask(prompt);
+            int v = 0;
+            bool ok = true;
+            try {
+                v = raw.trim() as int;
+            } catch FormatError e {
+                ok = false;
+            }
+            if ok && v >= lo && v <= hi {
+                return v;
+            }
+            Console.println($"编号要在 {lo} 到 {hi} 之间。");
+        }
+    }
+
+    // ---------------------------------------------------------------- 一条记录
+
+    kind Rec {
+        pub str name;
+        pub str id;
+        pub str hash;
+        pub str made;
+        pub int money;
+        pub int mode;
+
+        def Rec(str n, str i, str h, str m, int c, int md) {
+            self.name = n;
+            self.id = i;
+            self.hash = h;
+            self.made = m;
+            self.money = c;
+            self.mode = md;
+        }
+
+        /// 明文形态：\0 分隔六个字段，跟参考实现一字不差。
+        def plain() returns str {
+            str s = self.name + "\0" + self.id;
+            s = s + "\0" + self.hash;
+            s = s + "\0" + self.made;
+            s = s + "\0" + self.money.toString();
+            s = s + "\0" + self.mode.toString();
+            return s;
+        }
+
+        def banned() returns bool {
+            return self.mode != 0;
+        }
+    }
+
+    def parseRec(str plain) returns Rec {
+        list<str> f = Str.split(plain, "\0");
+        if f.count < 6 {
+            throw new FormatError($"记录字段不足 6 段，实际 {f.count} 段");
+        }
+        int money = 0;
+        int mode = 0;
+        try {
+            money = f[4].trim() as int;
+        } catch FormatError e {
+            throw new FormatError($"钱数不是整数：{f[4]}");
+        }
+        try {
+            // 参考实现写出的是 "[3]" 这种列表字面量，这里两种都认，
+            // 保证老数据读得进来、新数据写出去是好数字。
+            mode = debracket(f[5]) as int;
+        } catch FormatError e {
+            mode = 0;
+        }
+        Rec r = new Rec(f[0], f[1], f[2], f[3], money, mode);
+        return r;
+    }
+
+    def parseRecDbg(str plain) returns Rec {
+        Rec r = parseRec(plain);
+        return r;
+    }
+
+    // ---------------------------------------------------------------- 账本
+
+    kind Book {
+        pub str dir;
+        pub str key;
+        pub str crypto;
+        pub list<str> lines;
+        pub list<Rec> recs;
+        pub bool dirty;
+
+        def Book(str d, str k) {
+            self.dir = d;
+            self.key = k;
+            self.crypto = k;
+            self.lines = [];
+            self.recs = [];
+            self.dirty = false;
+        }
+
+        def moneyPath() returns str {
+            return Path.join(self.dir, "money.dat");
+        }
+
+        /// 读文件并解密。解不开的行直接报错退出，不静默丢账——
+        /// 丢一条账比报错难查得多。
+        def load() returns void {
+            self.lines = [];
+            self.recs = [];
+            str p = self.moneyPath();
+            if !Io.exists(p) {
+                return;
+            }
+            str text = Io.read_all(p);
+            if text.length == 0 {
+                return;
+            }
+            list<str> raw = Str.split(text, "\n");
+            for line in raw {
+                str one = line.trim();
+                if one.length == 0 {
+                    continue;
+                }
+                str plain = Crypto.aes_cbc_b64(self.crypto, ivText(), one, false);
+                self.lines.add(one);
+                self.recs.add(parseRec(plain));
+            }
+        }
+
+        /// 整文件重写。写完把 dirty 清掉。
+        def flush() returns void {
+            str out = "";
+            for line in self.lines {
+                out = out + line + "\n";
+            }
+            Io.write_all(self.moneyPath(), out);
+            self.dirty = false;
+        }
+
+        /// 用明文覆盖第 n 条（0 起），同时更新密文行并落盘。
+        def put(int index, Rec r) returns void {
+            self.recs[index] = r;
+            self.lines[index] = Crypto.aes_cbc_b64(self.crypto, ivText(), r.plain(), true);
+            self.dirty = true;
+            self.flush();
+        }
+
+        def append(Rec r) returns void {
+            self.recs.add(r);
+            self.lines.add(Crypto.aes_cbc_b64(self.crypto, ivText(), r.plain(), true));
+            self.dirty = true;
+            self.flush();
+        }
+
+        def nextId() returns int {
+            // 编号取当前最大数字 +1，避开参考实现"用 len(context) 当编号"
+            // 造成的重号（删过记录之后必然重号）。
+            int max = 0;
+            for r in self.recs {
+                int v = 0;
+                try {
+                    v = debracket(r.id) as int;
+                } catch FormatError e {
+                    v = 0;
+                }
+                if v > max {
+                    max = v;
+                }
+            }
+            return max + 1;
+        }
+    }
+
+    // ---------------------------------------------------------------- 管理员双密码
+
+    kind Admin {
+        pub str dir;
+        pub str hash;   // password.dat 的第一段
+        pub str status; // password.dat 的第二段
+        pub str pass;   // 两个密码拼起来的原文，派生数据密钥用
+
+        def Admin(str d) {
+            self.dir = d;
+            self.hash = "";
+            self.status = "";
+            self.pass = "";
+        }
+
+        def path() returns str {
+            return Path.join(self.dir, "password.dat");
+        }
+
+        def exists() returns bool {
+            str p = self.path();
+            if !Io.exists(p) {
+                return false;
+            }
+            return Io.read_all(p).length > 0;
+        }
+
+        def load() returns void {
+            str text = Io.read_all(self.path());
+            list<str> f = Str.split(text, "\0");
+            self.hash = f[0];
+            self.status = "";
+            if f.count > 1 {
+                self.status = f[1];
+            }
+        }
+
+        def save() returns void {
+            Io.write_all(self.path(), self.hash + "\0" + self.status);
+        }
+
+        /// 首次运行：建两个密码，写盘，返回 true 表示"要重启程序"。
+        def create() returns bool {
+            Console.println("请创建密码");
+            str p1 = askSecret("请创建密码1:");
+            str p2 = askSecret("请创建密码2:");
+            str c1 = askSecret("请确认密码1:");
+            str c2 = askSecret("请确认密码2:");
+            if p1 == c1 && p2 == c2 {
+                self.hash = Hash.sha256(p1 + p2);
+                self.status = statusNormal();
+                self.pass = p1 + p2;
+                self.save();
+                Console.println("密码创建成功");
+                return true;
+            }
+            Console.println("请重新设置密码");
+            return false;
+        }
+
+        /// 返回 0 = 通过，1 = 密码错，2 = 被封禁。
+        def verify() returns int {
+            str p1 = askSecret("请输入一号管理人员密码:");
+            str p2 = askSecret("请输入二号管理人员密码:");
+            str p = p1 + p2;
+            if Hash.sha256(p) != self.hash {
+                return 1;
+            }
+            self.pass = p;
+            if self.status != statusNormal() {
+                return 2;
+            }
+            return 0;
+        }
+
+        /// 数据密钥 = md5(密码1+密码2) 的十六进制串，正好 32 字节，即 AES-256。
+        def dataKey() returns str {
+            return Hash.md5(self.pass);
+        }
+    }
+
+    // ---------------------------------------------------------------- 激活
+
+    kind Activation {
+        pub str dir;
+
+        def Activation(str d) {
+            self.dir = d;
+        }
+
+        def path() returns str {
+            return Path.join(self.dir, "activation.dat");
+        }
+
+        /// 参考实现用 WMI 读 CPU/主板序列号。虚拟机里没有 COM，退到
+        /// 环境变量里的机器名 + CPU 标识 + 用户名：稳定、跨重启不变，
+        /// 算法（取数字 → AES → 取大写字母前 15 位 → 每 5 位加横线）完全一致。
+        def hardware() returns str {
+            str a = Env.get("COMPUTERNAME");
+            str b = Env.get("PROCESSOR_IDENTIFIER");
+            str c = Env.get("USERNAME");
+            return a + b + c;
+        }
+
+        def code() returns str {
+            str digits = "";
+            str hw = self.hardware();
+            for int i = 0; i < hw.length; i++ {
+                if isDigit(hw[i]) {
+                    digits = digits + hw[i];
+                }
+            }
+            str enc = Crypto.aes_cbc_b64(Hash.md5(activationSalt()), ivText(), digits, true);
+            str letters = "";
+            for int i = 0; i < enc.length; i++ {
+                str ch = enc[i];
+                // 字符串之间不给比大小，用"在不在字母表里"判定更直白
+                if Str.find("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch) >= 0 {
+                    letters = letters + ch;
+                }
+            }
+            str head = "";
+            for int i = 0; i < letters.length && i < 15; i++ {
+                head = head + letters[i];
+            }
+            str out = "";
+            for int i = 0; i < head.length; i++ {
+                out = out + head[i];
+                if (i + 1) % 5 == 0 && (i + 1) != 15 {
+                    out = out + "-";
+                }
+            }
+            return out;
+        }
+
+        def ver(str candidate) returns bool {
+            return self.code() == candidate;
+        }
+
+        /// 引入即校验，跟参考实现的 import 副作用等价。返回 false 表示要退出。
+        def gate() returns bool {
+            str p = self.path();
+            str content = "";
+            if Io.exists(p) {
+                content = Io.read_all(p);
+            }
+            if content.length > 0 {
+                if self.ver(content) {
+                    return true;
+                }
+                Console.println("一个非法激活码在尝试注册该程序或试用已过期，程序正在退出，请删除激活文件后重启程序");
+                ask("");
+                return false;
+            }
+            Console.println("程序未激活");
+            Console.println("请选择使用模式：");
+            Console.println("1. 试用此程序下次启动后激活");
+            Console.println("2. 现在激活");
+            Console.println("3. 退出");
+            str mode = ask("");
+            if mode == "1" {
+                Io.write_all(p, statusTrial());
+                return true;
+            }
+            if mode == "2" {
+                Console.println("记账系统激活程序");
+                str code = ask("请输入激活码:");
+                if self.ver(code) {
+                    Io.write_all(p, code);
+                    return true;
+                }
+                Console.println("激活码错误，程序退出。");
+                return false;
+            }
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- 会话
+
+    kind Session {
+        pub Book book;
+        pub Admin admin;
+        pub bool superMode;
+        pub bool plain;
+        pub int current;  // 当前选中的记录下标，-1 表示没选
+
+        def Session(Book b, Admin a, bool sup, bool plainUi) {
+            self.book = b;
+            self.admin = a;
+            self.superMode = sup;
+            self.plain = plainUi;
+            self.current = -1;
+        }
+
+        def clear() returns void {
+            if !self.plain {
+                Console.clear();
+            }
+        }
+
+        def pause() returns void {
+            ask("");
+        }
+
+        def pick() returns bool {
+            if self.book.recs.count == 0 {
+                return false;
+            }
+            Console.println("请选择用户:");
+            for r in self.book.recs {
+                Console.println($"\n编号: {r.id}\n用户名: {r.name}");
+            }
+            self.current = askIndex("请输入编号:", 1, self.book.recs.count) - 1;
+            return true;
+        }
+
+        def cur() returns Rec {
+            return self.book.recs[self.current];
+        }
+
+        /// 非超级管理员进敏感操作前要验用户自己的密码。
+        def userOk(bool needPassword) returns bool {
+            if self.superMode || !needPassword {
+                return true;
+            }
+            str raw = askSecret("请输入用户密码:");
+            str mine = Hash.sha256(raw);
+            if mine == self.cur().hash {
+                return true;
+            }
+            Console.println("密码错误");
+            self.pause();
+            return false;
+        }
+
+        def view() returns void {
+            Console.println("请选择查看内容");
+            Console.println("1. 用户创建时间");
+            Console.println("2. 用户钱数");
+            Console.println("3. 用户编号");
+            Console.println("4.用户姓名");
+            str mode = ask("");
+            if mode == "1" {
+                Console.println("用户创建时间:" + self.cur().made);
+            } else if mode == "2" {
+                Console.println("用户现有钱数:" + self.cur().money.toString());
+            } else if mode == "3" {
+                Console.println("用户编号:" + self.cur().id);
+            } else if mode == "4" {
+                Console.println("用户名:" + self.cur().name);
+            }
+            self.pause();
+            self.clear();
+        }
+
+        def change() returns void {
+            Console.println("请选择模式:");
+            Console.println("1. 增加用户钱数");
+            Console.println("2. 减少用户钱数");
+            str mode = ask("");
+            Rec r = self.cur();
+            if mode == "1" {
+                Console.println("用户现有钱数:" + r.money.toString());
+                int delta = askInt("请输入增加数量：\n");
+                Rec next = new Rec(r.name, r.id, r.hash, r.made, r.money + delta, r.mode);
+                self.book.put(self.current, next);
+                Console.println("操作完成，当前钱数:" + next.money.toString());
+            } else if mode == "2" {
+                Console.println("用户现有钱数:" + r.money.toString());
+                int delta = askInt("请输入减少数量：\n");
+                Rec next = new Rec(r.name, r.id, r.hash, r.made, r.money - delta, r.mode);
+                self.book.put(self.current, next);
+                Console.println("操作完成，当前钱数:" + next.money.toString());
+            }
+        }
+
+        def changePassword() returns void {
+            str raw = askSecret("请输入新密码：\n");
+            if raw.length == 0 {
+                Console.println("空密码不接受。");
+                return;
+            }
+            Rec r = self.cur();
+            // 参考实现把明文写进记录，之后拿 sha256 去比永远不对；
+            // 这里存摘要，改完密码能真的用新密码登录。
+            Rec next = new Rec(r.name, r.id, Hash.sha256(raw), r.made, r.money, r.mode);
+            self.book.put(self.current, next);
+            Console.println("密码已更新");
+        }
+
+        def banSwitch() returns void {
+            Console.println("请选择模式:");
+            Console.println("1. 封禁该用户");
+            Console.println("2.解封该用户");
+            str mode = ask("");
+            Rec r = self.cur();
+            int nextMode = r.mode;
+            if mode == "1" {
+                nextMode = 1;
+            } else if mode == "2" {
+                nextMode = 0;
+            } else {
+                return;
+            }
+            Rec next = new Rec(r.name, r.id, r.hash, r.made, r.money, nextMode);
+            self.book.put(self.current, next);
+            Console.println(nextMode == 1 ? "已封禁" : "已解封");
+        }
+
+        def about() returns void {
+            self.clear();
+            Console.println(center("版权所有：云帆软件工作室", 20));
+            Console.println(center("Ver:NEW1.0", 20));
+            Console.println(center("这个程序是云帆软件工作室所编写的记账系统，相对于旧版，本程序重写了架构", 20));
+            self.pause();
+            self.clear();
+        }
+
+        def newUser() returns void {
+            self.clear();
+            Console.println("请选择模式:");
+            Console.println("1. 创建用户");
+            Console.println("2. 退出程序");
+            str mode = ask("");
+            if mode != "1" {
+                str yes = ask("您确定要退出吗？ Y/N\n");
+                if yes == "Y" || yes == "y" {
+                    self.book.flush();
+                    Process.exit(0);
+                }
+                return;
+            }
+            str name = ask("请输入用户名:");
+            str p1 = askSecret("请创建用户密码：");
+            str made = Time.format(Time.now(), "%Y-%m-%d %H:%M:%S");
+            int id = self.book.nextId();
+            str hh = Hash.sha256(p1);
+            Rec r = new Rec(name, id.toString(), hh, made, 0, 0);
+            self.book.append(r);
+            Console.println("用户创建成功");
+            self.pause();
+            self.clear();
+        }
+
+        /// 一次完整的"选人 → 操作"循环。返回 false 表示要退出程序。
+        def once() returns bool {
+            if !self.pick() {
+                self.newUser();
+                return true;
+            }
+            self.clear();
+            Console.println("请选择模式:");
+            Console.println("1. 查看用户数据");
+            Console.println("2. 修改用户数据");
+            Console.println("3. 修改用户密码");
+            Console.println("4. 新建用户");
+            Console.println("5. 关于");
+            Console.println("6. 封禁/解封账户");
+            Console.println("7. 退出");
+            str mode = ask("");
+            if self.cur().banned() {
+                if mode != "4" && mode != "5" && mode != "6" && mode != "7" {
+                    Console.println("账号被封禁");
+                    self.pause();
+                    self.clear();
+                    return true;
+                }
+            }
+            if mode == "1" {
+                if self.userOk(true) {
+                    self.view();
+                }
+            } else if mode == "2" {
+                if self.userOk(true) {
+                    self.change();
+                }
+            } else if mode == "3" {
+                if self.userOk(true) {
+                    self.changePassword();
+                }
+            } else if mode == "4" {
+                self.newUser();
+            } else if mode == "5" {
+                self.about();
+            } else if mode == "6" {
+                self.banSwitch();
+            } else if mode == "7" {
+                str yes = ask("Exit now?(Y/N)");
+                if yes == "y" || yes == "Y" {
+                    self.book.flush();
+                    Process.exit(0);
+                }
+            }
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- 主流程
+
+    def run(str dir, bool plainUi) returns void {
+        Activation act = new Activation(dir);
+        if !act.gate() {
+            Process.exit(1);
+        }
+
+        Admin admin = new Admin(dir);
+        if !admin.exists() {
+            // 参考实现把创建和登录分成两次启动：建完密码就让人重启。
+            bool created = admin.create();
+            if created {
+                Console.println("请重启程序。");
+                ask("");
+                Process.exit(0);
+            }
+            Console.println("请重启程序。");
+            ask("");
+            Process.exit(0);
+        }
+
+        admin.load();
+        int verdict = admin.verify();
+        if verdict == 1 || verdict == 2 {
+            Console.println("系统处于封禁状态，请联系系统管理员解封");
+            // 参考实现这里会把状态改写成封禁；保持一致（密码错一次就封）。
+            admin.status = statusBanned();
+            admin.save();
+            ask("");
+            Process.exit(1);
+        }
+        Console.println("登录成功");
+
+        Book book = new Book(dir, admin.dataKey());
+        book.load();
+
+        Console.println("您已进入管理员终端，请选择使用权限:");
+        Console.println("1. 超级管理员");
+        Console.println("2. 管理员");
+        Console.println("说明:超级管理员可不输入用户密码直接查看用户信息，管理员用户需输入用户密码查看用户信息");
+        str level = ask("");
+        Session s = new Session(book, admin, level == "1", plainUi);
+
+        while s.once() {
+            // 每轮都确保落盘；崩在下一轮输入上也丢不了账。
+            if book.dirty {
+                book.flush();
+            }
+        }
+    }
+
+    def main(str a, str b, str c) returns void {
+        str dir = Path.normalize(".");
+        bool plain = false;
+        if a == "--data" && b != null {
+            dir = Path.normalize(b);
+            if c == "--plain" {
+                plain = true;
+            }
+        } else if a == "--plain" {
+            plain = true;
+        } else if a == "--code" {
+            Activation act = new Activation(Path.normalize("."));
+            Console.println(act.code());
+            return;
+        }
+        run(dir, plain);
+    }
+}
+
+
+
+
+

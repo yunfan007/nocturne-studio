@@ -1,0 +1,172 @@
+\chapter{字符串}\label{ch03}
+
+\begin{objectives}
+\begin{itemize}[leftmargin=1.4em,itemsep=0.15em]
+  \item 掌握 \pn{str} 的常用方法与 \pn{+} 拼接。
+  \item 分清 \pn{split} 返回的是列表还是字符串。
+  \item 会用插值字符串做格式化。
+\end{itemize}
+\end{objectives}
+
+\section{字符串是不可变值}
+
+Krait 的 \pn{str} 是不可变的：任何“修改”都生成新串。所以下面这段不会改动 \pn{a}：
+
+\begin{code}
+str a = "abc";
+str b = a.upper();
+print(a);
+print(b);
+\end{code}
+
+输出 \pn{abc} 与 \pn{ABC}。想让 \pn{a} 变，必须重新赋值 \pn{a = a.upper();}。这条规则让字符串可以安全地在函数之间传递，不用担心谁偷偷改了它。
+
+\section{常用方法}
+
+程序 3-1 把日常最常用的几个方法一次跑完。
+
+\begin{program}{程序 3-1 字符串方法一览}
+space K03 {
+    def main() returns void {
+        str raw = "  Krait  ";
+        str t = raw.trim();
+        print(t);
+        print(t.length());
+        list<str> parts = "a,b,c".split(",");
+        print(parts.count);
+        for p in parts {
+            print(p);
+        }
+        print($"upper: {t.upper()}");
+        str joined = "";
+        for p in parts {
+            joined += p;
+        }
+        print(joined);
+        print("abc".contains("b"));
+        print("abc".starts_with("ab"));
+        print("abc".find("c"));
+    }
+}
+\end{program}
+
+输出：
+
+\begin{code}
+Krait
+5
+3
+a
+b
+c
+upper: KRAIT
+abc
+true
+true
+2
+\end{code}
+
+值得逐条对照：
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+方法 & 返回 & 说明 \\
+\midrule
+\pn{trim()} & \pn{str} & 去掉首尾空白，不碰中间 \\
+\pn{length()} & \pn{int} & 字符数，不是字节数 \\
+\pn{split(sep)} & \pn{list<str>} & 按分隔符切开，保留空段 \\
+\pn{upper()} / \pn{lower()} & \pn{str} & 大小写转换 \\
+\pn{contains(s)} & \pn{bool} & 子串是否存在 \\
+\pn{starts_with(s)} & \pn{bool} & 前缀判断 \\
+\pn{find(s)} & \pn{int} & 首次出现的下标，找不到返回 \pn{-1} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+注意 \pn{find} 的返回值：类型检查里它被标成“可能为空”，但运行期实际给的是 \pn{-1}。写代码时按 \pn{-1} 判断最稳：
+
+\begin{code}
+int at = "abc".find("z");
+if at < 0 {
+    print("没找到");
+}
+\end{code}
+
+\section{拼接与插值}
+
+\pn{+} 可以拼字符串，也可以拼字符串和数字吗？不行。\pn{"a" + 1} 是类型错误，必须显式转换：
+
+\begin{code}
+int n = 7;
+print("n = " + n.toString());
+\end{code}
+
+更省事的是插值字符串：
+
+\begin{code}
+print($"n = {n}");
+\end{code}
+
+插值里可以放任意表达式，包括方法调用和算术：\pn{\$"\{n * 2\}"}。但不要在里面塞太长的表达式——一行超过 80 个字符时，先算到变量再插值，读起来清楚得多。
+
+\begin{tip}[拼接大量字符串]
+循环里 \pn{s += x} 每次都生成新串，数据量大时会明显变慢。拼接几十次无所谓，拼几万次就该换成列表收集、最后 \pn{List.join} 一次成型。
+\end{tip}
+
+\section{遍历与切分}
+
+\pn{split} 的结果是 \pn{list<str>}，可以直接 \pn{for} 遍历，也可以用下标取。一个常见需求是“按行读文本”，做法是先按 \pn{"\textbackslash n"} 切：
+
+\begin{code}
+list<str> lines = text.split("\n");
+for line in lines {
+    if line.trim() != "" {
+        print(line);
+    }
+}
+\end{code}
+
+\textbf{空段要自己过滤}。\pn{"a\textbackslash nb"}.split 得到两段，但结尾多一个换行时会多出一个空串。判断 \pn{trim() != ""} 是最省事的过滤方式。
+
+\begin{pitfall}[中文按字符算，不按字节算]
+\pn{"你好".length()} 是 2，不是 6。Krait 的 \pn{length} 数的是字符。要做字节级处理（比如按 UTF-8 截断网络包），得用 \pn{bytes} 类型，那是另一套方法。
+\end{pitfall}
+
+\section{把数字变成字符串}
+
+三条路，按场景选：
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.2em]
+  \item \pn{n.toString()}：所有类型都有，最通用。
+  \item \pn{\$"\{n\}"}：要夹在文字里时最自然。
+  \item \pn{Str.format}：本版本只是把格式串原样返回，没有实现 \%d 替换；要补零得自己写循环。
+\end{itemize}
+
+反过来，字符串转数字用 \pn{"42".to\_int()}。失败时抛 \pn{FormatError}，不会静默返回 0——这是好事，但意味着你必须处理异常，第 8 章会讲。
+
+\begin{qa}
+  \item[字符串能比较大小吗？]
+  能，\pn{<} 按字典序比较，逐字符比编码值。中文按 Unicode 码点排，不是按拼音。
+  \item[\pn{str} 和 \pn{bytes} 什么关系？]
+  \pn{str} 是文本，\pn{bytes} 是原始字节。二者转换要显式编码/解码，不会隐式发生。
+  \item[有没有 \pn{substring}？]
+  用 \pn{List.slice} 的思路处理字符串不在 BCL 里；常见做法是 \pn{split} 加拼接，或者先转成字符列表处理。
+\end{qa}
+
+\begin{projects}
+  \item 读一行输入，统计其中有多少个元音字母。
+  \item 把 \pn{"2026-12-13"} 按 \pn{"-"} 切开，打印年月日三个数字。
+  \item 自己写一个 \pn{pad\_left(str s, int width)}，把数字补到固定宽度。
+\end{projects}
+
+\begin{summary}
+\begin{itemize}[leftmargin=1.5em,itemsep=0.15em]
+  \item \pn{str} 不可变，所有“修改”都返回新串。
+  \item \pn{split} 返回 \pn{list<str>}，空段要自己过滤；\pn{length} 数字符不数字节。
+  \item 拼接用 \pn{+} 或插值；数字进字符串必须先 \pn{toString}。
+  \item \pn{to\_int} 失败抛 \pn{FormatError}，不返回 0。
+\end{itemize}
+\end{summary}
+
