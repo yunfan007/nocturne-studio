@@ -1,4 +1,4 @@
-# Nocturne Studio
+﻿# Nocturne Studio
 
 **一套从编译器一直写到窗口标题栏的 Windows 开发工作台。**
 没有 Electron，没有 .NET 运行时，没有 Python 解释器垫底——编译器、IDE、文件管理器全是原生 x64 程序，装完就能跑。
@@ -64,7 +64,7 @@ space demo {
 
 ## 安装
 
-到 [Releases](releases) 下载 `AntumbraStudio-1.1.2-Setup.exe`，双击安装。安装器是单文件、无依赖的，装完在开始菜单里能找到 IDE、编译器与 Facula。
+到 [Releases](releases) 下载 `NocturneStudio-1.1.2-Setup.exe`，双击安装。安装器是单文件、无依赖的，装完在开始菜单里能找到 IDE、编译器与 Facula。
 
 想先看文档：`Penumbra-Tutorial-1.1.2.pdf` 与语言规范一起放在发行版附件里。
 
@@ -74,31 +74,27 @@ space demo {
 
 需要 **Rust stable** 与 **Visual Studio 2022 Build Tools（含 MSVC x64 与 ml64）**——原生汇编后端要调 `ml64`。
 
-```powershell
-# Penumbra 编译器 + IDE
-cargo build --release            # 产物：target\release\pnb.exe、antumbra.exe
-
-# Krait 编译器
-cd krait
-cargo build --release            # 产物：target\release\kc.exe、molt.exe
-
-# Facula 文件管理器
-cd ..\apps\facula
-cargo build --release
-```
-
-跑第一个程序：
+标准做法是**一次全编**，不要逐个组件手工 `cargo build`：
 
 ```powershell
-target\release\pnb.exe run hello.pnb
-krait\target\release\kc.exe run hello.krt
+pwsh -File build.ps1 -All
 ```
 
-打安装包（可选）：
+这一条命令会编译全部组件、打出单文件安装包、按安装后的真实布局整理出 `构建\Studio`，自检组件位置与运行链，最后删掉 `target`、`stage`、`bin` 等中间目录。
+
+产物只有两处：
+
+- `构建\Studio\` —— 完整的一套，`bin\` 下 `pnb.exe`、`antumbra.exe`、`facula.exe`、`kc.exe`、`molt.exe`、`pnb_runtime.dll` 齐全且同级，`docs\`、`examples\` 就位，可直接运行，也可整目录拷走
+- `构建\发行\NocturneStudio-1.1.2-Setup.exe` —— 单文件安装包
+
+单独编译某个组件只用于调试：它只更新 `构建\bin`，不整理 Studio，也不清中间目录，产物不算完整交付。
 
 ```powershell
-pwsh -File installer\build.ps1 -Version 1.1.2
+pwsh -File build.ps1 -Components pnb,krait   # 调试用
+pwsh -File build.ps1 -List                   # 看组件与产物
 ```
+
+不带参数运行会打开键盘选择界面；推荐 `A` 全选后回车，走标准全编流程。
 
 书稿用 XeLaTeX 两遍编译：
 
@@ -124,7 +120,7 @@ source/                 程序源码与文档源码
   assets/               图标与启动画面
 
 artifacts/              只放最新一版编译产物
-  AntumbraStudio-1.1.2-Setup.exe
+  NocturneStudio-1.1.2-Setup.exe
   Penumbra-Tutorial-1.1.2.pdf
 ```
 

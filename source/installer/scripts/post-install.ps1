@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$InstallDir = $PSScriptRoot,
     [switch]$NoPath,
     [switch]$NoShortcuts
@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # 显示名带空格，注册表键与目录名不带（避免脚本里到处转义）
-$product = 'Antumbra Studio'
-$productKey = 'AntumbraStudio'
+$product = 'Nocturne Studio'
+$productKey = 'NocturneStudio'
 $version = '1.0.0'
 $publisher = 'Yunfan Bai'
 
@@ -40,6 +40,10 @@ if (-not $NoShortcuts) {
 
     $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$product"
     New-Link (Join-Path $startMenu "$product.lnk") $ide
+    $facula = Join-Path $bin 'facula.exe'
+    if (Test-Path -LiteralPath $facula) {
+        New-Link (Join-Path $startMenu "Facula 文件管理器.lnk") $facula
+    }
     New-Link (Join-Path $startMenu "命令行 (pnb · Penumbra).lnk") $env:ComSpec "/k `"$pnb`" --help" $pnb
     if (Test-Path -LiteralPath $kc) {
         New-Link (Join-Path $startMenu "命令行 (kc · Krait).lnk") $env:ComSpec "/k `"$kc`" --help" $kc

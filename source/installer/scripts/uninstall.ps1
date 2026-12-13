@@ -1,12 +1,12 @@
-param(
+﻿param(
     [string]$InstallDir = $PSScriptRoot,
     [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Continue'
 
-$product = 'Antumbra Studio'
-$productKey = 'AntumbraStudio'
+$product = 'Nocturne Studio'
+$productKey = 'NocturneStudio'
 
 if (-not (Test-Path -LiteralPath $InstallDir)) { return }
 $dir = (Resolve-Path -LiteralPath $InstallDir).Path
