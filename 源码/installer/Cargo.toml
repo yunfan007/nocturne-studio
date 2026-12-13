@@ -1,0 +1,35 @@
+﻿[package]
+name = "nocturne-setup"
+version = "1.1.2"
+edition = "2021"
+description = "Nocturne Studio 安装程序（图形界面 + 单文件载荷，贴在 exe 尾部）"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "nocturne-setup"
+path = "src/main.rs"
+
+# 打包器：控制台子系统、无管理员清单，构建脚本用它贴载荷。
+[[bin]]
+name = "nocturne-pack"
+path = "src/bin/packer.rs"
+
+[dependencies]
+# 界面与项目里的 IDE 用同一套：egui/eframe，少一份风格分裂
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "clipboard",
+] }
+# 选安装目录的原生文件夹对话框
+rfd = "0.18"
+
+[profile.release]
+# 界面要跟手，别用 "z"；"s" 在体感与体积之间比较均衡
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
