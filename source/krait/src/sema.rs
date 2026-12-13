@@ -3416,8 +3416,12 @@ impl<'a> Sem<'a> {
     /// 只推类型、不报错：用于重载解析的预扫描。
     fn peek_ty(&mut self, e: &Expr) -> Ty {
         let saved = self.diags.len();
+        // 预扫描只是一次"试算"，不能留下副作用：`move x` 会把 x 记进
+        // moved，若不还原，真正检查实参时就会误报"同一份值移交两回"。
+        let saved_moved = self.moved.clone();
         let t = self.check_expr(e, None);
         self.diags.truncate(saved);
+        self.moved = saved_moved;
         t
     }
 
