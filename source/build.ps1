@@ -92,12 +92,17 @@ try {
 } catch { }
 
 # ---------------------------------------------------------------- 路径
+# 纪律：脚本里不写任何绝对路径。入口只做一次定位（脚本所在目录），
+# 随即把工作目录切到项目根，之后一律用 源码\、构建\ 这样的相对路径。
 
-$SourceRoot = $PSScriptRoot
-if (-not $SourceRoot) { $SourceRoot = (Get-Location).Path }
+$SourceRootAbs = $PSScriptRoot
+if (-not $SourceRootAbs) { $SourceRootAbs = (Get-Location).Path }
 
-$ProjectRoot = Split-Path -Parent $SourceRoot
-$BuildRoot = Join-Path $ProjectRoot '构建'
+$ProjectRoot = Split-Path -Parent $SourceRootAbs
+Push-Location -LiteralPath $ProjectRoot
+
+$SourceRoot = '源码'
+$BuildRoot = '构建'
 $BinDir = Join-Path $BuildRoot 'bin'
 $DistDir = Join-Path $BuildRoot '发行'
 $StageDir = Join-Path $BuildRoot 'stage'

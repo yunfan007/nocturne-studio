@@ -1,0 +1,4 @@
+# 构建目录与源码分离：源码树里不留 target。
+# 相对路径以本包的 Cargo.toml 所在目录为基准，整个项目可以整体搬走。
+[build]
+target-dir = "../../../构建/facula/target"
